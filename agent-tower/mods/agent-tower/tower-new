@@ -1,5 +1,5 @@
 #!/bin/sh
-# tower-new [--title "<Name>" [--yours]] [--task <id> [--as lead|worker]] <recipe id> "<words>" [agent id]
+# tower-new [--title "<Name>" [--yours]] [--project <id> | --task <id> [--as lead|worker]] <recipe id> "<words>" [agent id]
 # Asks Agent Tower (the Herdr mod) to start a task, exactly as its composer does: writes a request
 # to ~/.config/agent-tower/inbox, waits up to 25 seconds for the answer in .../outbox and prints it
 # as one line of JSON. Exits 0 when the task started, 1 when not, 2 on wrong usage.
@@ -9,9 +9,12 @@
 # folder; --as lead (the default: the old lead steps down) or worker.
 # --title: the new task's name (its space and folder take it; the namer is not asked); --yours: the
 # person gave that name (task.by=you, which no agent may write over), else it is the Eye's (task.by=eye).
+# --project: a new task in that project (tower-project ls): the project gives the machine and folder,
+# the recipe (of the project's area) the agents and rules.
 set -u
-usage='usage: tower-new [--title "<Name>" [--yours]] [--task <id> [--as lead|worker]] <recipe id> "<words>" [agent id]'
+usage='usage: tower-new [--title "<Name>" [--yours]] [--project <id> | --task <id> [--as lead|worker]] <recipe id> "<words>" [agent id]'
 task=""
+project=""
 as=""
 title=""
 yours=""
@@ -20,6 +23,7 @@ while [ $# -gt 0 ]; do
     --title) [ $# -ge 2 ] && [ -n "$2" ] || { echo "$usage" >&2; exit 2; }; title="$2"; shift 2 ;;
     --yours) yours=1; shift ;;
     --task) [ $# -ge 2 ] && [ -n "$2" ] || { echo "$usage" >&2; exit 2; }; task="$2"; shift 2 ;;
+    --project) [ $# -ge 2 ] && [ -n "$2" ] || { echo "$usage" >&2; exit 2; }; project="$2"; shift 2 ;;
     --as) [ $# -ge 2 ] || { echo "$usage" >&2; exit 2; }
       case "$2" in lead|worker) as="$2" ;; *) echo "$usage" >&2; exit 2 ;; esac
       shift 2 ;;
@@ -29,7 +33,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 # A title names a new task only; --yours says whose title it is.
-if [ $# -lt 2 ] || [ $# -gt 3 ] || { [ -n "$as" ] && [ -z "$task" ]; } || { [ -n "$title" ] && [ -n "$task" ]; } || { [ -n "$yours" ] && [ -z "$title" ]; }; then
+if [ $# -lt 2 ] || [ $# -gt 3 ] || { [ -n "$as" ] && [ -z "$task" ]; } || { [ -n "$title" ] && [ -n "$task" ]; } || { [ -n "$yours" ] && [ -z "$title" ]; } || { [ -n "$project" ] && [ -n "$task" ]; }; then
   echo "$usage" >&2
   exit 2
 fi
@@ -50,6 +54,7 @@ area=""
 [ -n "$task" ] && area="$area, \"task\": \"$(esc "$task")\", \"as\": \"${as:-lead}\""
 [ -n "$title" ] && area="$area, \"title\": \"$(esc "$title")\""
 [ -n "$yours" ] && area="$area, \"yours\": true"
+[ -n "$project" ] && area="$area, \"project\": \"$(esc "$project")\""
 # Written aside, then moved in, so the mod never reads half a request.
 printf '{ "recipe": "%s", "words": "%s"%s, "at": %s000 }\n' "$(esc "$1")" "$(esc "$2")" "$agent$area" "$(date +%s)" > "$dir/inbox/.$id.tmp" || exit 1
 mv "$dir/inbox/.$id.tmp" "$dir/inbox/$id.json" || exit 1

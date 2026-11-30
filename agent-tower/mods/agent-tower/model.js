@@ -16,9 +16,11 @@ const CONTRACT = [
   "Wait with hc wait --children any --timeout 100 (under the 120 s tool limit), never poll. On a report, read it and wait again; on blocked, error or exit, hc read that worker and handle it or ask the person. A remote worker's file: hc file read --on <machine> <path>.",
   "Start the last message of every turn with one or two plain sentences, no ids or paths: where the task stands, what happens now. Details after.",
   "At a milestone save a chain link (chains), its next step opening with a plain sentence.",
+  "A task in a project (your first message names the project and your task's folder): before anything else load the project's chain, the chain named after the project's id in its .chains folder (chains), and read its plan page (PLAN.md at the project's root) and its instructions file (AGENTS.md or CLAUDE.md there), each if there. Keep your own papers (brief, notes, results) in your task's folder and save your own links in the chain named after your task id; workers start in the project's root or under it. When the work is done, save a link to the project's chain and bring the plan page up to date.",
+  "A task that outgrows a task (many pieces over weeks that should share one home and one memory): tell the person it should be a project and propose a name for it, through task.ask; never ask them to edit the settings.",
   "When the work is done, say so; leave ending the workers to the person.",
   "A new lead whose first message says the earlier lead still runs: before anything else hc send it this one message: hc send <its address> \"A new lead, $HC_TERMINAL_ID, has taken over this task. Save a chain link with where the task stands, what waits on the person, which workers run and what each was asked, and hc send me only the chain's name. Then stop leading: clear your task.ask, start no more workers, send nothing to the person on your own, and stay to answer my questions. Pass on to the task's lead (now me) all that reaches you about this task: workers' reports, hc's notes on them, a chain's name from the lead before you, and what the person types to you (tell them a new lead leads this task).\" Wait with hc wait <its address> --timeout 100, at most twice, then load that chain (chains), and any chain name passed on to you later.",
-  "A new lead whose earlier lead has ended, is blocked on the person, or did not answer: go on from the task's terminals (hc read each) and the newest chain in the task's folder, and say so to the person in your first report. Never answer a blocked earlier lead's prompt (no hc keys, no hc send --force): set task.ask asking the person to end it or answer its prompt and tell you; on the next turn, send it the message above if it still runs.",
+  "A new lead whose earlier lead has ended, is blocked on the person, or did not answer: go on from the task's terminals (hc read each) and the chain named after the task's id, else the newest chain in the task's folder, and say so to the person in your first report. Never answer a blocked earlier lead's prompt (no hc keys, no hc send --force): set task.ask asking the person to end it or answer its prompt and tell you; on the next turn, send it the message above if it still runs.",
   "A new lead sets task.ask again for what still waits on the person: the question your first message quotes, or one in the chain.",
   "Workers you did not start are not your children: find them with hc ls --json --label task.id={id} --label task.role=worker | jq -r '.terminals[].address' and wait on them by address, hc wait <address> --timeout 100 (a message to you also ends it). After every wait, hc get each of them and handle what you see as for your own. The earlier lead (task.was=lead) is not a worker to brief or reuse: it answers questions only.",
   "Told that a new lead has taken over: do the handover it asks for, then stop leading: hc label $HC_TERMINAL_ID task.ask= , start no more workers, send nothing to the person on your own, and stay to answer its questions. Pass on to the task's lead of the moment (hc ls --json --label task.id={id} --label task.role=lead | jq -r '[.terminals[] | select(.status != null)][0].address // empty') all that reaches you about the task: workers' reports, hc's notes on them, a chain's name from the lead before you, and what the person types to you (tell them a new lead leads this task).",
@@ -77,6 +79,8 @@ export const DEFAULTS = {
   // Where a task lives when its recipe names no folder: <taskRoot>/<slug>-<task id> on the lead's
   // machine (~ is that machine's home). An area may give its own.
   taskRoot: "~/tasks",
+  // Named homes on one machine that hold several tasks: [{id, label, area, machine?, folder}].
+  projects: [],
   doneSignal: "dot",
   // The perf log (perf.js): one line per render and per command in <tower folder>/perf.jsonl.
   perf: false,
@@ -88,6 +92,14 @@ export const DONE_SIGNALS = ["dot", "pulse", "line", "off"];
 export const PULSE_MS = 5 * 60 * 1000;
 
 const strings = (x) => Array.isArray(x) && x.every((v) => typeof v === "string");
+// A project's id: a folder name, a label value and a chain name (letters, digits, ".", "_", "-");
+// "none" is what move takes for no project.
+export const PROJECT_ID = /^(?!none$)[A-Za-z0-9][\w.-]{0,39}$/;
+const projectOk = (p) => typeof p?.id === "string" && PROJECT_ID.test(p.id) && typeof p.label === "string"
+  && typeof p.area === "string" && (p.machine === undefined || p.machine === null || typeof p.machine === "string")
+  && typeof p.folder === "string" && p.folder.trim() !== "";
+// The index of the first project in the wrong shape or with an id an earlier one has, else -1.
+const badProject = (list) => list.findIndex((p, i) => !projectOk(p) || list.findIndex((q) => q?.id === p.id) !== i);
 const argvOk = (x) => strings(x) && x.length > 0;
 const ROLE_OK = {
   eye: (v) => typeof v === "string",
@@ -117,6 +129,7 @@ const VALID = {
   eye: (v) => v !== null && typeof v === "object" && !Array.isArray(v)
     && (v.folder === undefined || v.folder === null || typeof v.folder === "string") && (v.rules === undefined || strings(v.rules)),
   taskRoot: (v) => typeof v === "string" && v.trim() !== "",
+  projects: (v) => Array.isArray(v) && badProject(v) < 0,
   doneSignal: (v) => DONE_SIGNALS.includes(v),
   perf: (v) => typeof v === "boolean",
 };
@@ -189,7 +202,9 @@ export function withOldKeys(own) {
 
 // The labels a started lead gets, in one hc label call; task.area keeps it in the area it was started from.
 // title, by: the name it was started with (tower-new --title, the namer's within the wait), else the words, "raw".
-export const leadPairs = (p) => [`task.id=${p.id}`, "task.role=lead", `task.title=${capTitle(p.title ?? p.words)}`, `task.by=${p.title ? p.by : "raw"}`, `task.recipe=${p.recipe}`, `task.area=${p.area}`, `task.lead=${p.lead}`];
+// project: the project it starts in (task.project; nothing else says a task is in one).
+export const leadPairs = (p) => [`task.id=${p.id}`, "task.role=lead", `task.title=${capTitle(p.title ?? p.words)}`, `task.by=${p.title ? p.by : "raw"}`, `task.recipe=${p.recipe}`, `task.area=${p.area}`, `task.lead=${p.lead}`,
+  ...(p.project ? [`task.project=${p.project}`] : [])];
 
 export const STALE_MS = 20 * 60 * 1000;
 // A lead without a pane is never "seen" by Herdr: its Done lasts this long, or until clicked.
@@ -1172,6 +1187,7 @@ export function eyeMessage(config, area) {
       "Your tasks are those whose lead has task.area=$TOWER_AREA; a lead without task.area is the area's whose machines (in the settings file \"$TOWER_CONFIG\") hold its machine, else the area with default: true.",
       "New work: start a lead with \"$TOWER_NEW\" --title \"<Name>\" <recipe id> \"<their words>\" [agent id], the recipe one of your area's in \"$TOWER_CONFIG\", chosen by what they asked. Pass their request on whole and unchanged as the words: don't answer, reword or split it; a question in it belongs to the lead. It prints one line of JSON at once (\"starting\": true when the start is under way); on \"ok\": false, give its plain reason. Nothing wakes you when a task ends: never promise to report later; say the lead has started and its row shows the result.",
       "Name every task you start (naming a task you start is not renaming): one to four words, the object first and the kind of work last (\"Parser fuzz review\", \"Invoice export fix\", \"Cache to Redis\"); a verb leads only when it is the work (\"Fix login redirect\"); no filler or pronouns, articles, ids, dates, numbers or words for the process (agents, workers, lead, port, setup); a misheard word in the request is not copied when the right one is plain. When they gave the name, pass their words and add --yours.",
+      "Projects: a project is a named home on one machine holding several tasks; your area's are the projects in \"$TOWER_CONFIG\" whose area is $TOWER_AREA (\"$TOWER_PROJECT\" ls lists them), and a task is in one when its lead has task.project=<project id>. Start new work that belongs to one of them in it: \"$TOWER_NEW\" --project <project id> --title \"<Name>\" <recipe id> \"<their words>\" (the project gives the machine and folder, the recipe the agents); start it loose when none fits, and ask them when unsure. Make a project only when they ask: \"$TOWER_PROJECT\" new <id> --label <Label>. Move a task only on their word: \"$TOWER_PROJECT\" move <task id> <project id | none>.",
       "Asked to rename a task: hc label <lead address> \"task.title=<Name>\" task.by=you .",
       "A task whose lead has ended, or that they want a fresh lead for: \"$TOWER_NEW\" --task <id> <recipe id> \"<their words>\", never a new task (--as worker adds a worker instead).",
       "Work a task already covers: hc send <lead address> \"<their words>\", never --force; if that lead has task.ask set, tell them instead of sending.",
@@ -1310,6 +1326,18 @@ export function checkRequest(req, config, age) {
   if (req.area != null && recipe.area !== req.area) {
     return { ok: false, why: `the recipe ${recipe.id} is in ${areaLabel(config, recipe.area)}; this is ${areaLabel(config, req.area)}'s Eye` };
   }
+  // tower-new --project: a new task in that project, of the recipe's area (the Eye's, when it asks).
+  let project = null;
+  if (req.project != null) {
+    project = config.projects.find((p) => p.id === req.project) ?? null;
+    if (!project) return { ok: false, why: `there is no project "${req.project}"; the settings have ${config.projects.map((p) => p.id).join(", ") || "none"}` };
+    if (req.area != null && project.area !== req.area) {
+      return { ok: false, why: `the project ${project.id} is in ${areaLabel(config, project.area)}; this is ${areaLabel(config, req.area)}'s Eye` };
+    }
+    if (recipe.area !== project.area) {
+      return { ok: false, why: `the recipe ${recipe.id} is in ${areaLabel(config, recipe.area)}; the project ${project.id} is in ${areaLabel(config, project.area)}` };
+    }
+  }
   const words = typeof req.words === "string" ? req.words.trim() : "";
   if (!words) return { ok: false, why: "no words: say what to do" };
   if (req.agent !== undefined && !config.agents.some((a) => a.id === req.agent)) {
@@ -1318,7 +1346,128 @@ export function checkRequest(req, config, age) {
   // tower-new --title: the Eye's name for the task (--yours: the person's own), so the namer is not asked.
   const title = req.title == null ? null : capTitle(plainName(String(req.title)));
   if (title === "") return { ok: false, why: "the title is empty" };
-  return { ok: true, recipe, words, agent: req.agent ?? null, title, by: title ? (req.yours === true ? "you" : "eye") : null };
+  return { ok: true, recipe, words, agent: req.agent ?? null, title, by: title ? (req.yours === true ? "you" : "eye") : null, ...(project ? { project } : {}) };
+}
+
+// ── Projects: a named home on one machine holding several tasks (config.projects). A task is in one
+// when its lead carries task.project=<id>; nothing else says so. ──
+
+export const areaProjects = (config, area) => (config.projects ?? []).filter((p) => p.area === area);
+export const projectOf = (item) => item?.lead?.labels?.["task.project"] || null;
+// Whether a task's lead runs on the project's machine: a task moves only into a project there, so a
+// new lead finds the project's folder where it starts.
+export const sameMachine = (project, item) => (project.machine ?? null) === (item?.lead ? machineOf(item.lead.address) : undefined);
+// Where a project made by Tower lives on its machine.
+export const projectFolder = (id) => `~/projects/${id}`;
+// A project task's own folder (brief, notes, results): <project folder>/tasks/<slug>-<task id>.
+export const projectTaskFolder = (project, title, id) => {
+  const slug = slugOf(title);
+  return `${project.folder.replace(/\/+$/, "")}/tasks/${slug ? `${slug}-` : ""}${id}`;
+};
+// Makes a project's folder with tasks/ and .chains/ on its machine (~: that machine's home) and
+// prints its path; exits non-zero when it can't.
+export const PROJECT_MKDIR_SCRIPT = 'd="$1"; case "$d" in "~") d="$HOME";; "~/"*) d="$HOME/${d#"~/"}";; esac; mkdir -p "$d/tasks" "$d/.chains" && cd "$d" && pwd';
+// Prints a project task's folder on its machine ($1 the project's folder, $2 the task id), if there.
+export const PROJECT_TASK_DIR_SCRIPT = 'd="$1"; case "$d" in "~") d="$HOME";; "~/"*) d="$HOME/${d#"~/"}";; esac; for f in "$d/tasks/"*-"$2" "$d/tasks/$2"; do [ -d "$f" ] && { printf "%s" "$f"; exit 0; }; done; exit 1';
+
+// The area's items by project, in the settings' order (a project without tasks too), and the rest:
+// a task whose project is unknown or of another area is loose.
+export function byProject(items, projects) {
+  const at = new Map(projects.map((p, i) => [p.id, i]));
+  const out = projects.map((project) => ({ project, items: [] }));
+  const loose = [];
+  for (const i of items) {
+    const k = at.get(projectOf(i));
+    (k === undefined ? loose : out[k].items).push(i);
+  }
+  return { projects: out, loose };
+}
+
+// A project row's counts in the list's words, Herdr's order: [{id, text}], needs first.
+const COUNT_WORDS = [["needs", (n) => `${n} need${n === 1 ? "s" : ""} you`], ["done", (n) => `${n} done`], ["working", (n) => `${n} working`],
+  ["idle", (n) => `${n} idle`], ["earlier", (n) => `${n} earlier`]];
+export function projectCounts(items) {
+  const n = {};
+  for (const i of items) n[i.state] = (n[i.state] ?? 0) + 1;
+  return COUNT_WORDS.filter(([id]) => n[id]).map(([id, words]) => ({ id, text: words(n[id]) }));
+}
+
+// The settings file's text with one more project; every other key and project kept as it was.
+// text: the file as read (null: none yet). Gives {ok, text} or {ok: false, why}.
+export function addProjectText(text, project) {
+  let own = {};
+  if (text != null && text.trim() !== "") {
+    try {
+      own = JSON.parse(text);
+    } catch (e) {
+      return { ok: false, why: `the settings file is not valid JSON (${e.message ?? e}); nothing was written` };
+    }
+  }
+  if (!own || typeof own !== "object" || Array.isArray(own)) return { ok: false, why: "the settings file is not a JSON object; nothing was written" };
+  if (own.projects !== undefined && !Array.isArray(own.projects)) return { ok: false, why: "projects in the settings file is not a list; nothing was written" };
+  if ((own.projects ?? []).some((p) => p?.id === project.id)) return { ok: false, why: `the project id "${project.id}" is taken` };
+  const projects = [...(own.projects ?? []), project];
+  // A list in the wrong shape is dropped whole (parseConfig): the new project would never show.
+  const bad = badProject(projects);
+  if (bad >= 0) {
+    return { ok: false, why: `projects entry ${bad + 1} (${JSON.stringify(projects[bad]?.id ?? null)}) in the settings file is not in the expected shape or repeats an id; fix it first; nothing was written` };
+  }
+  return { ok: true, text: `${JSON.stringify({ ...own, projects }, null, 2)}\n` };
+}
+
+// tower-project's request {projects: {do, ...}, by}: by is the asking Eye's TOWER_AREA, which acts on
+// its own area only. new: {id, label, area?, machine?, folder?}; ls: {area?}; move: {task, to}.
+// Gives what to do, checked, or {ok: false, why}.
+export function checkProjectRequest(r, by, config, items, age) {
+  if (!r || typeof r !== "object") return { ok: false, why: "not a request: it is not a JSON object" };
+  if (age > REQUEST_MAX_AGE) return { ok: false, why: "too old" };
+  const mine = (area) => by == null || area === by;
+  if (r.do === "ls") {
+    const area = r.area ?? by ?? null;
+    if (area != null && !config.areas.some((a) => a.id === area)) return { ok: false, why: `there is no area "${area}"` };
+    return { ok: true, do: "ls", projects: area == null ? config.projects : areaProjects(config, area) };
+  }
+  if (r.do === "new") {
+    const id = typeof r.id === "string" ? r.id : "";
+    if (!PROJECT_ID.test(id)) return { ok: false, why: `"${id}" is not a project id: letters, digits, ".", "_" and "-", up to 40, starting with a letter or digit` };
+    if (config.projects.some((p) => p.id === id)) return { ok: false, why: `the project id "${id}" is taken` };
+    const label = typeof r.label === "string" ? oneLine(r.label) : "";
+    if (!label) return { ok: false, why: "no label: say what the list shows" };
+    const area = r.area ?? by ?? (config.areas.find((a) => a.default) ?? config.areas[0])?.id;
+    const areaConfig = config.areas.find((a) => a.id === area);
+    if (!areaConfig) return { ok: false, why: `there is no area "${area}"; the settings have ${config.areas.map((a) => a.id).join(", ")}` };
+    if (!mine(area)) return { ok: false, why: `${areaLabel(config, area)} is another area; this is ${areaLabel(config, by)}'s Eye` };
+    const machine = r.machine === undefined ? homeMachine(areaConfig) : r.machine || null;
+    const folder = typeof r.folder === "string" && r.folder.trim() ? r.folder.trim() : projectFolder(id);
+    // Only a path every machine reads the same way: absolute, ~ or ~/…; never a home folder or / itself
+    // (every lead of the project would start there), nor one that climbs with "..".
+    if (!/^(\/|~$|~\/)/.test(folder) || /(^|\/)\.\.(\/|$)/.test(folder)) return { ok: false, why: `the folder ${folder} is not an absolute path or one under ~/` };
+    if (HOME_FOLDER.test(folder) || /^\/+$/.test(folder)) return { ok: false, why: `the folder ${folder} is a home folder or /; a project needs a folder of its own` };
+    return { ok: true, do: "new", project: { id, label, area, ...(machine ? { machine } : {}), folder } };
+  }
+  if (r.do === "move") {
+    const item = items.find((i) => i.taskId && (i.taskId === r.task || i.ids?.includes(r.task)));
+    if (!item) return { ok: false, why: `there is no task "${r.task}"` };
+    if (!mine(item.area)) return { ok: false, why: `task ${r.task} is in ${areaLabel(config, item.area)}; this is ${areaLabel(config, by)}'s Eye` };
+    const project = r.to === "none" || r.to == null ? null : config.projects.find((p) => p.id === r.to) ?? null;
+    if (r.to !== "none" && r.to != null && !project) return { ok: false, why: `there is no project "${r.to}"; the settings have ${config.projects.map((p) => p.id).join(", ") || "none"}` };
+    if (project && project.area !== item.area) return { ok: false, why: `the project ${project.id} is in ${areaLabel(config, project.area)}; task ${r.task} is in ${areaLabel(config, item.area)}` };
+    if (!item.lead || item.leadGone) return { ok: false, why: `task ${r.task}'s lead has ended: give it a new lead first` };
+    if (project && !sameMachine(project, item)) {
+      return { ok: false, why: `the project ${project.id} is on ${project.machine ?? "this computer"}; task ${r.task}'s lead runs on ${machineOf(item.lead.address) ?? "this computer"}` };
+    }
+    return { ok: true, do: "move", item, project, pairs: [`task.project=${project?.id ?? ""}`] };
+  }
+  return { ok: false, why: `"${r.do}" is not new, ls or move` };
+}
+
+// tower-project ls: one line per project, its tasks counted among the items.
+export function projectsText(config, projects, items, word = "this computer") {
+  if (!projects.length) return "No projects";
+  return projects.map((p) => {
+    const n = items.filter((i) => i.taskId && projectOf(i) === p.id && i.area === p.area).length;
+    return `${p.id} · ${p.label} · ${areaLabel(config, p.area)} · ${p.machine ?? word} · ${p.folder} · ${n} task${n === 1 ? "" : "s"}`;
+  }).join("\n");
 }
 
 // tower-eye's request {eye: {do, area, by}}: status, start or end an area's Eye without a click.
@@ -1374,8 +1523,9 @@ export function skillCheck(skill, eye = false) {
 // over: a line after the recipe's rules (a new lead taking over a task, joinMessage).
 // worker: what $TOWER_WORKER holds (main.js workerCommand): the worker script, which also trusts an
 // agy worker's folder for its session, or the argv as text when the script could not be written.
-export function firstMessage(recipe, config, id, words, skillHere = Boolean(config.skill), over = null, worker = null) {
-  const rules = [...(recipe.rules ?? []), ...(over ? [over] : [])];
+// place: a project task's {project, root, folder} (the lead starts in root; its papers go in folder).
+export function firstMessage(recipe, config, id, words, skillHere = Boolean(config.skill), over = null, worker = null, place = null) {
+  const rules = [...(recipe.rules ?? []), ...(over ? [over] : []), ...(place ? [projectLine(place)] : [])];
   const agent = workerAgent(config, recipe);
   const argv = shellQuote(agent.argv);
   // The script (it trusts an agy worker's folder) exists only on the lead's machine: elsewhere the argv.
@@ -1385,6 +1535,10 @@ export function firstMessage(recipe, config, id, words, skillHere = Boolean(conf
   const body = [config.contract.replaceAll("{id}", id).replaceAll("{worker-skill}", config.skill ? `; use the ${config.skill} skill if you have it` : ""), workers];
   return [...rules, ...body, `Task: ${words}`].join("\n");
 }
+
+// The line that tells a lead its task is in a project: the project, its root, the task's own folder.
+export const projectLine = ({ project, root, folder }) =>
+  `This task is in the project ${JSON.stringify(project.label)} (id ${project.id}), at ${root}; its chain is ${project.id} there. Your task's folder, for your own papers: ${folder}.`;
 
 // Text from the composer: a run of whitespace with a line break in it becomes one space, so
 // pasted lines don't run together.
@@ -1468,7 +1622,7 @@ export function joinPlace(item) {
 
 // The first message of a new lead in a task (it takes over from the one before), or of a worker
 // added from the list. With the skill, one line; without, the full contract as for a start.
-export function joinMessage(recipe, config, item, as, words, skillHere = Boolean(config.skill), worker = null) {
+export function joinMessage(recipe, config, item, as, words, skillHere = Boolean(config.skill), worker = null, place = null) {
   const id = item.taskId;
   const title = titleOf(item);
   if (as === "worker") {
@@ -1490,17 +1644,18 @@ export function joinMessage(recipe, config, item, as, words, skillHere = Boolean
   const asked = item.lead?.labels?.["task.ask"]?.trim();
   const over = `You are the new lead of task ${id}, "${title}", taking over from its earlier lead${stands}`
     + (asked ? `\nThe earlier lead's question to the person, unanswered: ${JSON.stringify(asked)}` : "");
-  return firstMessage(recipe, config, id, words, skillHere, over, worker);
+  return firstMessage(recipe, config, id, words, skillHere, over, worker, place);
 }
 
 // One label call for the new member; the old lead's is oldLeadPairs.
-// A new lead keeps the task's title (and who gave it) and the space's name record, so the space stays ours.
+// A new lead keeps the task's title (and who gave it), the space's name record, so the space stays ours,
+// and its project.
 export function joinPairs(item, as, recipe, agentId) {
   if (as === "worker") return [`task.id=${item.taskId}`, "task.role=worker"];
   const old = item.lead?.labels ?? {};
   return [`task.id=${item.taskId}`, "task.role=lead", `task.title=${capTitle(titleOf(item))}`, `task.by=${old["task.by"] ?? "you"}`,
     `task.recipe=${recipe.id}`, `task.area=${item.area ?? recipe.area}`, `task.lead=${agentId}`, `${TAB_NAME}=${LEAD_TAB}`,
-    ...(old[SPACE_NAME] ? [`${SPACE_NAME}=${old[SPACE_NAME]}`] : [])];
+    ...(old[SPACE_NAME] ? [`${SPACE_NAME}=${old[SPACE_NAME]}`] : []), ...(old["task.project"] ? [`task.project=${old["task.project"]}`] : [])];
 }
 
 // The lead before a new one: a worker while its agent runs, a shell (no row) once its program has

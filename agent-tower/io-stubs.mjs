@@ -6,7 +6,9 @@ const fx = () => globalThis.__fx;
 export const appHome = () => "/made/up/app";
 // fx().hold[path]: a promise the read waits on (a slow disk), to catch what runs meanwhile.
 export const readTextFile = (p) => (fx().hold?.[p] ?? Promise.resolve()).then(() => fx().files[p] ?? null);
+// fx().beforeWrite(path): runs as a write starts (someone else editing the file meanwhile).
 export const writeTextFile = (p, text, expected) => {
+  fx().beforeWrite?.(p);
   if ((fx().files[p] ?? null) !== (expected ?? null)) return Promise.reject(new Error("The file changed outside Herdr"));
   fx().files[p] = text;
   return Promise.resolve(null);
@@ -66,6 +68,10 @@ export const exec = (cmd, args = [], opts = {}) => {
   }
   if (cmd === "rm") for (const p of args.filter((a) => !a.startsWith("-"))) delete files[p];
   return Promise.resolve({ code: 0, stdout: "", stderr: "" });
+};
+// Popups with their props (fx().overlays), for checks on what a menu was given.
+export const openOverlay = (o) => {
+  (fx().overlays ??= []).push(o);
 };
 // Toasts with what they said (fx().notes), still logged as "notify".
 export const notify = (n) => {
