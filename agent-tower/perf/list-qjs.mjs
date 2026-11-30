@@ -1,12 +1,22 @@
-// qjs --module <kit>/perf/list-qjs.mjs <kit> <runs> [preset], from a folder holding gpui-kit, gpui-base
+// qjs --module <kit>/perf/list-qjs.mjs <kit> <runs> [preset] [projects], from a folder holding gpui-kit, gpui-base
 // and herdr (each `export * from "<kit>/perf/mod-stubs.mjs"`): the docked list's whole render in
 // QuickJS's interpreter on a fixture, with nothing new and with one terminal changing every render
 // (every host read is a fresh copy, as Herdr converts it). Prints the rows as JSON.
+// projects: the shown area (Personal) gets three projects, two holding half its tasks, one empty.
 import * as os from "os";
 import { buildFixture } from "./big-fixture.mjs";
 const kit = scriptArgs[1];
 const runs = Number(scriptArgs[2] ?? 15);
 const fixture = buildFixture(scriptArgs[3] ?? "big");
+if (scriptArgs[4] === "projects") {
+  const cfgPath = Object.keys(fixture.files).find((p) => p.endsWith("/config.json"));
+  const cfg = JSON.parse(fixture.files[cfgPath]);
+  cfg.projects = ["north-field", "bird-count", "empty-shed"].map((id) => ({ id, label: id.replace("-", " "), area: "personal", folder: `~/projects/${id}` }));
+  fixture.files[cfgPath] = JSON.stringify(cfg);
+  let n = 0;
+  fixture.terms = fixture.terms.map((t) => (t.labels?.["task.role"] === "lead" && !t.address.includes("/") && n++ % 2 === 0
+    ? { ...t, labels: { ...t.labels, "task.project": n % 4 === 1 ? "north-field" : "bird-count" } } : t));
+}
 globalThis.__fx = { files: { ...fixture.files }, shared: {}, elements: 0, calls: 0, props: {}, fixture, active: true,
   layout: { id: "root", children: [{ id: "sidebar", size: { px: 320 } }, { id: "work-view", active: "main", children: [{ id: "main" }, { id: "tower-stage" }] }] } };
 const { default: AgentTasks } = await import(`${kit}/mods/agent-tower/main.js`);

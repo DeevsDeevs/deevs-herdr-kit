@@ -1001,6 +1001,7 @@ export default class AgentTasks extends View {
   closeComposer(cx) {
     this.composing = false;
     this.into = null;
+    this.inProject = null;
     this.input.set_value("");
     if (shared(DRAFT)) setShared(DRAFT, null);
     cx.notify();
@@ -1020,8 +1021,10 @@ export default class AgentTasks extends View {
       if (this.busy === mine) this.busy = null;
     };
     cx.notify();
+    // "in <project>": a new task in that project.
+    const project = this.inProject ? this.config.projects.find((x) => x.id === this.inProject && x.area === recipe.area) ?? null : null;
     // "in <title>": a new lead or worker inside that task instead of a new task.
-    const into = this.intoItem();
+    const into = project ? null : this.intoItem();
     if (into) {
       return this.joinTask(cx, into, recipe, words, this.intoAs === "lead" ? this.leadFor(recipe).id : null, this.intoAs, {
         launched: (cx) => {
@@ -1034,6 +1037,7 @@ export default class AgentTasks extends View {
       });
     }
     this.startTask(cx, recipe, words, null, {
+      project,
       launched: (cx) => {
         free();
         this.closeComposer(cx);
@@ -1057,13 +1061,15 @@ export default class AgentTasks extends View {
   // waited for NAMER_WAIT_MS (the composer stays dimmed with your words meanwhile).
   // accepted(cx, id) runs once the start goes ahead (its machine answers): from then on the only
   // refusal left is a folder that can't be made, said in a toast.
-  startTask(cx, recipe, words, agentId, { title = null, by = null, reply = () => {}, launched = () => {}, accepted = () => {} } = {}) {
+  // project: a project of the recipe's area, whose machine and folder the task takes (the recipe gives
+  // its agents and rules).
+  startTask(cx, recipe, words, agentId, { title = null, by = null, project = null, reply = () => {}, launched = () => {}, accepted = () => {} } = {}) {
     if (this.pending.some((p) => !p.eye && p.words === words) || model.held(this.starting.get(`words:${words}`))) {
       notify({ title: "That task is still starting", body: "Wait for it, or use other words.", level: "warning" });
       reply({ ok: false, why: "a task with these words is still starting" });
       return;
     }
-    const machine = recipe.machine ?? null;
+    const machine = project ? project.machine ?? null : recipe.machine ?? null;
     const mine = Date.now();
     this.starting.set(`words:${words}`, mine);
     let name = null;
@@ -1071,9 +1077,15 @@ export default class AgentTasks extends View {
       // The settings as they are now: a role or recipe changed since Herdr started counts.
       this.config = await loadConfig();
       recipe = this.config.recipes.find((r) => r.id === recipe.id) ?? recipe;
+      const gone = project && !this.config.projects.some((p) => p.id === project.id);
+      project = project ? this.config.projects.find((p) => p.id === project.id) ?? project : null;
       // Never start on a machine that does not answer: say so and keep the words.
       const silent = machine ? await silentNow([`${machine}/x`]) : [];
-      if (silent.length) {
+      if (gone) {
+        const why = `the project ${project.id} is no longer in the settings`;
+        notify({ title: "The task didn't start", body: why, level: "error" });
+        reply({ ok: false, why });
+      } else if (silent.length) {
         notify({ title: "The task didn't start", body: silentWords(silent, "started"), level: "error" });
         // The words were the composer's; it wants them back.
         reply({ ok: false, why: silentWords(silent, "started") });
@@ -1094,7 +1106,7 @@ export default class AgentTasks extends View {
         for (let n = 2; this.pending.some((p) => p.name === name) || model.held(this.starting.get(name)); n++) name = `${base} ${n}`;
         this.starting.set(name, mine);
         const skill = await this.skillOn(machine);
-        if (await this.launch(cx, recipe, words, name, agentId, reply, skill, { id, title, by, naming: title ? null : naming })) launched(cx, id);
+        if (await this.launch(cx, recipe, words, name, agentId, reply, skill, { id, title, by, naming: title ? null : naming, project })) launched(cx, id);
       }
       for (const k of [name, `words:${words}`]) if (this.starting.get(k) === mine) this.starting.delete(k);
       cx.notify();
@@ -1119,20 +1131,33 @@ export default class AgentTasks extends View {
   }
 
   // skill: whether the skill is on the lead's machine; without it the lead gets the full contract.
-  async launch(cx, recipe, words, name, agentId, reply, skill, { id = model.newId(), title = null, by = null, naming = null } = {}) {
-    const machine = recipe.machine ?? null;
+  // project: the lead starts in the project's root (its real path there) and keeps its papers in
+  // <project folder>/tasks/<slug>-<id>, which is made first.
+  async launch(cx, recipe, words, name, agentId, reply, skill, { id = model.newId(), title = null, by = null, naming = null, project = null } = {}) {
+    const machine = project ? project.machine ?? null : recipe.machine ?? null;
     const lead = model.leadAgent(this.config, recipe, agentId ?? (shared(LEAD_PICK) ?? {})[recipe.id]);
     const worker = await this.workerCommand(machine, model.workerAgent(this.config, recipe));
-    // The recipe's folder, else one of its own: never the shown space's (space.new's default).
-    const folder = recipe.folder ?? await this.makeFolder(machine, model.taskFolder(this.config, recipe.area, title, id));
-    if (!folder) {
-      const why = `its folder could not be made in ${model.taskFolder(this.config, recipe.area, title, id)}`;
+    const refuse = (why) => {
       notify({ title: "The task didn't start", body: why, level: "error" });
       reply?.({ ok: false, why });
       return null;
+    };
+    let place = null;
+    if (project) {
+      const r = await exec("sh", ["-c", model.REAL_DIR_SCRIPT, "real", project.folder], { on: machine, timeout: 15000 }).catch(() => null);
+      const root = r?.code === 0 ? r.stdout.trim() : "";
+      if (!root) return refuse(`the project's folder ${project.folder} is not there on ${machine ?? "this computer"}`);
+      const dir = model.projectTaskFolder(project, title, id);
+      const own = await this.makeFolder(machine, dir);
+      if (!own) return refuse(`its folder could not be made in ${dir}`);
+      place = { project, root, folder: own };
     }
+    // The project's root, else the recipe's folder, else one of its own: never the shown space's (space.new's default).
+    const folder = place?.root ?? recipe.folder ?? await this.makeFolder(machine, model.taskFolder(this.config, recipe.area, title, id));
+    if (!folder) return refuse(`its folder could not be made in ${model.taskFolder(this.config, recipe.area, title, id)}`);
     const leadArgv = await this.trustArgv(machine, folder, lead.argv);
-    this.pending.push({ id, name, words, title, by, naming, machine, recipe: recipe.id, area: recipe.area, lead: lead.id, reply, before: new Set(spaces().map((s) => s.id)), at: Date.now(), found: false });
+    this.pending.push({ id, name, words, title, by, naming, machine, recipe: recipe.id, area: recipe.area, project: project?.id ?? null, lead: lead.id, reply,
+      before: new Set(spaces().map((s) => s.id)), at: Date.now(), found: false });
     run("space.new", {
       name,
       tab: model.LEAD_TAB,
@@ -1140,7 +1165,7 @@ export default class AgentTasks extends View {
       machine: machine ?? "",
       // Its task id and its workers' command in its environment (the skill reads them there).
       argv: model.withEnv({ TOWER_TASK: id, TOWER_WORKER: worker }, leadArgv),
-      task: model.firstMessage(recipe, this.config, id, words, skill, null, worker),
+      task: model.firstMessage(recipe, this.config, id, words, skill, null, worker, place),
     });
     this.looker ??= cx.timer.every(1500, (cx) => this.lookForLeads(cx));
     return id;
@@ -1252,7 +1277,18 @@ export default class AgentTasks extends View {
       const folder = known.length ? (there?.stdout || known[0]) : await this.makeFolder(machine, dir);
       if (!folder) return fail(cx, `its folder could not be made in ${dir}`);
       const argv = model.withEnv({ TOWER_TASK: item.taskId, TOWER_WORKER: worker }, await this.trustArgv(machine, folder, agent.argv));
-      const task = model.joinMessage(recipe, this.config, item, as, words, skill, worker);
+      // A new lead of a project task: the project and the task's folder there, when it is found.
+      const project = as === "lead" ? this.config.projects.find((p) => p.id === model.projectOf(item) && p.area === item.area) : null;
+      let home = null;
+      if (project) {
+        const [root, own] = await Promise.all([
+          exec("sh", ["-c", model.REAL_DIR_SCRIPT, "real", project.folder], { on: machine, timeout: 15000 }).catch(() => null),
+          exec("sh", ["-c", model.PROJECT_TASK_DIR_SCRIPT, "dir", project.folder, item.taskId], { on: machine, timeout: 15000 }).catch(() => null),
+        ]);
+        // A task moved into the project keeps its own folder (nothing moves): that is where its papers are.
+        home = { project, root: (root?.code === 0 && root.stdout.trim()) || project.folder, folder: (own?.code === 0 && own.stdout.trim()) || folder };
+      }
+      const task = model.joinMessage(recipe, this.config, item, as, words, skill, worker, home);
       const tab = as === "lead" ? { name: model.LEAD_TAB } : {};
       const space = item.space && (item.space.machine ?? null) === machine ? spaces().find((s) => s.id === item.space.id) : null;
       if (space) {
@@ -1341,6 +1377,7 @@ export default class AgentTasks extends View {
       // The start command and the settings go in its environment, not in the message you read.
       const argv = model.withEnv({
         TOWER_NEW: `${appHome()}/mods/agent-tower/tower-new`,
+        TOWER_PROJECT: `${appHome()}/mods/agent-tower/tower-project`,
         TOWER_CONFIG: settingsFile ?? `${dir}/config.json`,
         AGENT_TOWER_DIR: dir === `${home()}/.config/agent-tower` ? null : dir,
         TOWER_AREA: own,
@@ -1513,6 +1550,10 @@ export default class AgentTasks extends View {
         answer(await this.namesRequest(req.names));
         continue;
       }
+      if (req?.projects) {
+        Promise.resolve(this.projectRequest(req.projects, req.by ?? null, now - at)).then(answer, (e) => answer({ ok: false, why: String(e?.message ?? e) }));
+        continue;
+      }
       if (req?.eye) {
         Promise.resolve(this.eyeRequest(cx, req.eye, now - at)).then(answer, (e) => answer({ ok: false, why: String(e?.message ?? e) }));
         continue;
@@ -1540,6 +1581,7 @@ export default class AgentTasks extends View {
       else this.startTask(cx, checked.recipe, checked.words, checked.agent, {
         title: checked.title,
         by: checked.by,
+        project: checked.project,
         reply: (a) => {
           if (!a.ok && !this.answered?.has(id)) answer(a);
         },
@@ -1605,6 +1647,45 @@ export default class AgentTasks extends View {
     const failed = await this.setNames(model.nameChanges(wanted));
     return { ok: !failed, applied: true, ...(failed ? { why: `${failed} label call${failed === 1 ? "" : "s"} failed` } : {}),
       text: model.namesText(wanted, { apply: true, failed }) };
+  }
+
+  // tower-project (model.checkProjectRequest): new makes the folder (with tasks/ and .chains/) on its
+  // machine, then adds the project to the settings file, written only over the text it read (a
+  // concurrent edit makes it read again); ls lists; move labels the task's lead and moves no files.
+  async projectRequest(r, by, age) {
+    this.config = await loadConfig(true);
+    const c = model.checkProjectRequest(r, by, this.config, this.items ?? [], age);
+    if (!c.ok) return c;
+    if (c.do === "ls") return { ok: true, text: model.projectsText(this.config, c.projects, this.items ?? [], here()) };
+    if (c.do === "move") {
+      const w = await hc(["label", c.item.lead.address, ...c.pairs]).catch((e) => ({ code: 1, stderr: String(e) }));
+      if (w.code !== 0) return { ok: false, why: `couldn't label ${c.item.lead.address}: ${model.errorWords(w)}` };
+      const title = model.titleOf(c.item);
+      return { ok: true, task: c.item.taskId, project: c.project?.id ?? null,
+        text: `${title} is ${c.project ? `in ${c.project.label}` : "in no project"} now; no files moved.` };
+    }
+    const p = c.project;
+    const where = p.machine ?? here();
+    const silent = p.machine ? await silentNow([`${p.machine}/x`]) : [];
+    if (silent.length) return { ok: false, why: silentWords(silent, "made") };
+    const made = await exec("sh", ["-c", model.PROJECT_MKDIR_SCRIPT, "mk", p.folder], { on: p.machine ?? null, timeout: 15000 }).catch((e) => ({ code: 1, stderr: String(e) }));
+    const path = made.code === 0 ? made.stdout.trim() : "";
+    if (!path) return { ok: false, why: `its folder could not be made in ${p.folder} on ${where}: ${model.errorWords(made).split("\n")[0]}; nothing was written` };
+    const file = settingsFile ?? `${towerDir()}/config.json`;
+    for (let tries = 1; ; tries++) {
+      const text = await readTextFile(file).catch(() => null);
+      const next = model.addProjectText(text, p);
+      if (!next.ok) return next;
+      const err = await writeTextFile(file, next.text, text).then(() => null, (e) => e ?? "refused");
+      if (!err) break;
+      // Changed since it was read: read again and add to that. Unchanged, the write itself failed.
+      const still = (await readTextFile(file).catch(() => null)) === text;
+      if (still || tries === 5) return { ok: false, why: `${file} could not be written (${err?.message ?? err}); the folder ${path} is made, the project is not in the settings` };
+    }
+    this.config = await loadConfig();
+    this.configAt = Date.now();
+    setShared(CONFIG_AT, this.configAt);
+    return { ok: true, project: p.id, folder: path, text: `Made ${p.label} (${p.id}) in ${path} on ${where}.` };
   }
 
   // tower-eye: an area's Eye without a click (model.checkEyeRequest). start answers once the Eye is
@@ -1750,6 +1831,14 @@ export default class AgentTasks extends View {
     setShared(REQUEST, null);
     if (request.action === "rename") this.beginRename(request.keys[0], cx, true);
     else if (request.action === "newLead") this.composeInto(request.keys[0]);
+    else if (request.action === "projectTask") this.composeProject(request.project);
+    else if (request.action === "move") {
+      const item = this.items?.find((i) => i.key === request.keys[0] && i.taskId);
+      if (item?.lead && !item.leadGone && (request.project == null
+        || this.config.projects.some((x) => x.id === request.project && x.area === item.area && model.sameMachine(x, item)))) {
+        this.label(cx, item.lead.address, [`task.project=${request.project ?? ""}`], "Couldn't move the task");
+      }
+    }
     else if (request.action === "restartLead") this.restartLead(cx, request.keys[0]);
     else if (request.action === "close") this.closeItem(request, cx);
     else if (request.action === "adopt") {
@@ -1791,6 +1880,10 @@ export default class AgentTasks extends View {
     openOverlay({ mod: "agent-tower", kind: "popup", width: 250, height: 324, props: {
       menu: true, from: this.id, keys: items.map((i) => i.key), space, rail: narrow() || noRename, leftOnly,
       leftOf, area: this.shownArea()?.id, areas: this.config.areas,
+      // Move to project: the projects of the task's area, and the one it is in.
+      projects: leftOnly || items.length !== 1 ? [] : model.areaProjects(this.config, items[0].area)
+        .filter((x) => model.sameMachine(x, items[0])).map((x) => ({ id: x.id, label: x.label })),
+      project: leftOnly ? null : model.projectOf(items[0]),
     } });
   }
 
@@ -1982,6 +2075,15 @@ export default class AgentTasks extends View {
     this.input.focus();
   }
 
+  // A project row's New task: the composer, a new task in that project ("in <project>" on). Taken in
+  // a render (takeRequest): state only.
+  composeProject(id) {
+    const project = this.config.projects.find((x) => x.id === id && x.area === this.shownArea()?.id);
+    if (!project) return;
+    Object.assign(this, { composing: true, chosen: "lead", composeTo: "lead", into: null, inProject: project.id });
+    this.input.focus();
+  }
+
   // The composer's chips: the Eye first (while one runs), then the area's recipes.
   composeChips(area) {
     const recipes = this.config.recipes.filter((r) => r.area === area);
@@ -2006,7 +2108,8 @@ export default class AgentTasks extends View {
     const current = toEye ? "eye" : chosen?.id;
     const showChips = chips.length > 1;
     const lead = !toEye && chosen ? this.leadFor(chosen) : null;
-    const target = toEye ? null : this.intoItem() ?? this.selectedTask();
+    const project = !toEye && this.inProject ? this.config.projects.find((x) => x.id === this.inProject) ?? null : null;
+    const target = toEye || project ? null : this.intoItem() ?? this.selectedTask();
     const into = Boolean(target && this.into === target.taskId);
     const wait = toEye ? model.eyeWait(this.eye, listed) : null;
     const running = toEye ? model.eyeAgent(this.eye, Date.now(), this.changes) : null;
@@ -2045,7 +2148,8 @@ export default class AgentTasks extends View {
                 agents: this.config.agents.map((a) => ({ id: a.id, label: a.label, program: this.programFor(a) })),
               } }),
           ))
-          .when(Boolean(chosen.machine) && !chosen.label.includes(chosen.machine), (el) => el.child(div().flex_none().pl(8).child(`· on ${chosen.machine}`)));
+          .when(project ? Boolean(project.machine) : Boolean(chosen.machine) && !chosen.label.includes(chosen.machine),
+            (el) => el.child(div().flex_none().pl(8).child(`· on ${project ? project.machine : chosen.machine}`)));
     return v_flex().flex_none().pl(16).pr(10).pt(2).pb(8).gap(7).border_b(1).border_color(t.border)
       .on_key_down((e, cx) => {
         if (e.key !== "escape" || props()?.overlay) return;
@@ -2073,8 +2177,15 @@ export default class AgentTasks extends View {
             (cx) => this.chooseChip(area, c, cx),
           );
         })))
-        .when(showChips && !into, (el) => el.child(div().w(1).h(12).mx(2).bg(t.border)))
-        .when(!into, (el) => el.child(this.newSpaceChip(t))))
+        .when(showChips && !into && !project, (el) => el.child(div().w(1).h(12).mx(2).bg(t.border)))
+        .when(!into && !project, (el) => el.child(this.newSpaceChip(t))))
+      // A project row's New task: "in <project>", on; off, a task as before.
+      .when(Boolean(project), (el) => el.child(h_flex().ml(-6).gap(4).items_center().min_w(0)
+        .child(this.composeChip(t, "at-in-project", `in ${project?.label}`, true, (cx) => {
+          this.inProject = null;
+          this.input.focus();
+          cx.notify();
+        }, 150))))
       // The selected task: start in it (as its new lead or a worker) instead of a new task.
       .when(Boolean(target), (el) => el.child(h_flex().ml(-6).gap(4).items_center().min_w(0)
         .child(this.composeChip(t, "at-into", `in ${model.titleOf(target)}`, into, (cx) => {
@@ -2220,6 +2331,38 @@ export default class AgentTasks extends View {
   }
 
   // Herdr's group label; a click folds it. A fixed gap above, whatever row came before.
+  // A project's row: its label, then its tasks' counts in the list's words ("No tasks" when it has
+  // none); a click folds it, a right-click opens its menu. The folder and machine in the tooltip.
+  projectRow(t, b, first) {
+    const id = b.project.id;
+    const fold = `project:${id}`;
+    const open = !this.folded.has(fold);
+    const counts = model.projectCounts(b.items);
+    return this.tip(h_flex().id(`at-p-${id}`).px(8).mt(first ? 0 : 10).h(24).flex_none().gap(6).items_center().text_size(11).cursor_pointer(),
+      fold, `${b.project.folder} · ${b.project.machine ?? here()}`)
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .on_mouse_down("right", (_e, cx) => {
+        cx.stop_propagation();
+        this.openProjectMenu(b.project);
+        cx.notify();
+      })
+      .on_click((_e, cx) => {
+        open ? this.folded.add(fold) : this.folded.delete(fold);
+        cx.notify();
+      })
+      .child(chrome("folder").size(12).flex_none().text_color(t.dim))
+      .child(div().flex_none().max_w(160).truncate().font_medium().text_color(t.foreground).child(b.project.label))
+      .child(h_flex().flex_1().min_w(0).overflow_hidden().whitespace_nowrap()
+        .children(counts.length ? counts.map((c, i) => div().flex_none().text_color(c.id === "needs" ? t.blocked : t.dim).child(`${i ? " · " : ""}${c.text}`))
+          : [div().flex_none().text_color(t.dim).child("No tasks")]))
+      .when(!open, (el) => el.child(chrome("chevron-right").size(11).flex_none().text_color(t.dim)));
+  }
+
+  openProjectMenu(project) {
+    this.menuFor = `project:${project.id}`;
+    openOverlay({ mod: "agent-tower", kind: "popup", width: 250, height: 41, props: { menu: true, projectActs: true, from: this.id, project: project.id } });
+  }
+
   groupHeader(t, g, count, first, onRight) {
     const open = !this.folded.has(this.foldId(g.id));
     return h_flex().id(`at-g-${g.id}`).px(8).mt(first ? 0 : 10).h(24).flex_none().gap(6).items_center().text_size(11).font_medium()
@@ -2945,6 +3088,7 @@ export default class AgentTasks extends View {
         this.eyeDrafts[this.composeArea] = this.eyeInput.value();
         this.eyeInput.set_value(this.eyeDrafts[area] ?? "");
         this.chosen = null;
+        this.inProject = null;
       }
       this.composeArea = area;
     }
@@ -3004,14 +3148,31 @@ export default class AgentTasks extends View {
     this.recordTick(terms, m.all, now, this.reach, view.focusedAgent, cx);
     mark("groups");
 
-    const groups = model.groupItems(items, this.changes, now, listed, seen);
-    if (pending.length && !groups.some((g) => g.id === "working")) {
+    // An area with projects: Pinned and Needs you at the top, then each project's row with its tasks
+    // under it, then the other loose groups as before. A project task that needs you is raised into
+    // Needs you with its project's label as its note, and goes back under its project once it no
+    // longer does; its project row counts it all along. Without projects nothing of this runs.
+    const projects = model.areaProjects(config, area);
+    const split = projects.length ? model.byProject(items, projects) : null;
+    const inBlock = (p) => Boolean(split && p.project && projects.some((x) => x.id === p.project));
+    const loosePending = split ? pending.filter((p) => !inBlock(p)) : pending;
+    const raised = split ? split.projects.flatMap((b) => b.items.filter((i) => i.state === "needs").map((i) => [i, b.project.label])) : [];
+    const groups = model.groupItems(split ? [...split.loose, ...raised.map((r) => r[0])] : items, this.changes, now, listed, seen);
+    if (loosePending.length && !groups.some((g) => g.id === "working")) {
       const after = groups.findIndex((g) => g.id === "idle" || g.id === "earlier");
       groups.splice(after < 0 ? groups.length : after, 0, { id: "working", label: "Working", status: "working", items: [] });
     }
     const sections = groups.map((g) => ({ g, entries: model.mergeIdentical(g.id, g.items) }));
-    view.notes = model.repeatNotes(sections.flatMap((s) => s.entries));
-    view.chipSlot = sections.some((s) => s.entries.some((e) => e.dup || e.tree.length || e.leftOvers.length));
+    const blocks = split ? split.projects.map((b) => ({ ...b, pending: pending.filter((p) => p.project === b.project.id),
+      sections: model.groupItems(b.items.filter((i) => i.state !== "needs"), this.changes, now, listed, seen)
+        .map((g) => ({ g, entries: model.mergeIdentical(g.id, g.items) })) })) : [];
+    const head = blocks.length ? sections.filter((x) => x.g.id === "pinned" || x.g.id === "needs") : [];
+    // What the list draws, in order: groups ({g, entries}) and, with projects, project blocks between them.
+    const order = blocks.length ? [...head, ...blocks, ...sections.filter((x) => !head.includes(x))] : sections;
+    const every = blocks.length ? order.flatMap((x) => x.sections ?? [x]) : sections;
+    view.notes = model.repeatNotes(every.flatMap((s) => s.entries));
+    for (const [i, label] of raised) if (!view.notes.has(i.key)) view.notes.set(i.key, label);
+    view.chipSlot = every.some((s) => s.entries.some((e) => e.dup || e.tree.length || e.leftOvers.length));
     // The list's width (the window is 320px), and what a row's line has left for its title and
     // extras after the tile, age, mark, paddings and gaps (and the chip column when there is one).
     view.listWidth = props()?.overlay ? 320 : find(layout(), "sidebar")?.size?.px ?? Infinity;
@@ -3043,7 +3204,7 @@ export default class AgentTasks extends View {
       const down = this.machineLines(t, onArea, true);
       return root
         .child(v_flex().id("at-list").flex_1().min_h(0).pt(6).pb(6).items_center().overflow_y_scrollbar()
-          .children(this.railRows(t, sections, shells, view)))
+          .children(this.railRows(t, every, shells, view)))
         .when(Boolean(down), (el) => el.child(down));
     }
 
@@ -3069,8 +3230,23 @@ export default class AgentTasks extends View {
       }
     }
     let earlierAt = -1;
-    for (const { g, entries } of found ? [] : sections) {
-      const extra = g.id === "working" ? pending : [];
+    for (const part of found ? [] : order) {
+      if (part.project) {
+        const b = part;
+        rows.push(this.projectRow(t, b, rows.length === 0));
+        if (this.folded.has(`project:${b.project.id}`)) continue;
+        rows.push(...b.pending.map((p) => this.pendingRow(t, p)));
+        for (const { g, entries } of b.sections) {
+          for (const e of entries) {
+            if (e.key === view.selectedKey) selectedRow = rows.length;
+            rows.push(...(e.dup ? this.dupRows(t, e, view, g.id) : this.itemRow(t, e, view, g.id)));
+            mark();
+          }
+        }
+        continue;
+      }
+      const { g, entries } = part;
+      const extra = g.id === "working" ? loosePending : [];
       if (g.id === "earlier" && !this.folded.has(this.foldId("earlier"))) earlierAt = rows.length;
       rows.push(this.groupHeader(t, g, g.items.length + extra.length, rows.length === 0));
       if (this.folded.has(this.foldId(g.id))) continue;
@@ -3129,7 +3305,7 @@ export default class AgentTasks extends View {
       .when(!props()?.overlay && viewSwitch() === "menu" && Boolean(this.backChip(t)), (el) => el.child(h_flex().flex_none().px(16).pb(4).child(this.backChip(t))))
       .when(!apart, (el) => el.child(v_flex().id("at-list").flex_1().min_h(0).pl(8).pr(14).pb(8).overflow_y_scrollbar().mode("always").track_scroll(this.scroll)
         .on_scroll_wheel((_e, cx) => this.quietTips(cx))
-        .when(!items.length && !pending.length && !this.composing, (el) => el.child(div().px(8).pt(4).pb(4).text_size(12).text_color(t.dim)
+        .when(!items.length && !pending.length && !this.composing && !blocks.length, (el) => el.child(div().px(8).pt(4).pb(4).text_size(12).text_color(t.dim)
           .child("No tasks")))
         .children(rows)))
       .when(apart, (el) => el
@@ -4271,6 +4447,7 @@ export default class AgentTasks extends View {
     this.closeKeys = props().keys; // the items whose terminals the question is about
     this.leftOf = null; // whose left-overs the question is about (null: the Left over group)
     this.left = false; // the question is about left-over agents
+    this.moving = false; // Move to project: the popup lists the projects
   }
 
   // The items the menu was opened on (several for a merged row) that are still there.
@@ -4310,6 +4487,12 @@ export default class AgentTasks extends View {
       ...(one?.lead && !p.rail ? [{ label: "Rename", icon: "square-pen", act: () => this.request({ action: "rename" }) }] : []),
       ...(one?.taskId && !p.rail ? [{ label: "New lead", icon: "plus", act: () => this.request({ action: "newLead" }) }] : []),
       ...(restartOf(one, Date.now(), new Map(Object.entries(sharedOr(CHANGES) ?? {})), liveConfig) ? [{ label: "Restart lead", icon: "terminal", act: () => this.request({ action: "restartLead" }) }] : []),
+      ...(one?.taskId && one.lead && !one.leadGone && p.projects?.length ? [{ label: "Move to project", icon: "folder", act: (cx) => {
+        this.moving = true;
+        // The keys start on where it is now ("No project" for a loose task).
+        this.at = p.project ? Math.max(0, p.projects.findIndex((x) => x.id === p.project)) : p.projects.length;
+        cx.notify();
+      } }] : []),
       // Not a task yet (an agent's own row, a space with only shells): its space becomes one (adopt.js).
       ...(p.space && (p.shellSpace || (one && !one.taskId)) ? [{ label: "Make a task", icon: "plus", act: () => this.request({ action: "adopt", space: p.space }) }] : []),
       // Herdr's words: "End" for terminals and what they started ("Close" is for spaces and panes).
@@ -4643,6 +4826,19 @@ export default class AgentTasks extends View {
     if (p.spaceNew) return this.renderSpaceNewMenu(t);
     if (p.agentPick) return this.renderAgentMenu(t);
     if (p.eyeMenu) return this.renderEyeMenu(t);
+    if (p.projectActs) {
+      return this.menuList(t, "at-project-menu", [{ id: "new", label: "New task", icon: "plus", act: () => {
+        setShared(REQUEST, { from: p.from, action: "projectTask", project: p.project });
+        closeOverlay(p.overlay);
+      } }]);
+    }
+    // Move to project: its area's projects, then none; the one it is in stands out.
+    if (this.moving) {
+      return this.menuList(t, "at-move-menu", [...p.projects, { id: null, label: "No project" }].map((x) => ({
+        id: x.id ?? "none", label: x.label, icon: x.id ? "folder" : "x", on: x.id === (p.project ?? null),
+        act: () => this.request({ action: "move", project: x.id }),
+      })));
+    }
     const confirming = Boolean(this.asking);
     // A task whose lead is gone counts only its workers.
     const n = this.leadGone != null ? this.asking.filter((a) => a !== this.leadGone).length : this.asking?.length ?? 0;

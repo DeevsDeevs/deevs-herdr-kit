@@ -24,7 +24,7 @@ and Details take turns; `tower-wide` gives Details 420px; `tower-stack` puts Det
 list. `tower-work`, `tower-personal` and `tower-investing` are areas' own windows (an area's
 `layout`; see [examples/investing](examples/investing)); `tower-window` is the old whole-window
 layout, still understood but no longer switched to. The start script for the Eye,
-`tower-new`, `tower-adopt`, `tower-names` and `tower-eye` (below) ship inside the mod folder. Bind the window in `keys.json`
+`tower-new`, `tower-project`, `tower-adopt`, `tower-names` and `tower-eye` (below) ship inside the mod folder. Bind the window in `keys.json`
 ([keys.json](keys.json)): `{ "global": { "ctrl-s t": "mod.open:agent-tower" } }`.
 
 Optional: the `tower` skill at `~/.agents/skills/tower/SKILL.md` on each machine where
@@ -73,6 +73,12 @@ falls back to its default and a toast names it.
   (never the words typed; `<taskRoot>/<task id>` when it has none yet), made on the lead's
   machine and never moved or renamed after. A start whose folder can't be made is refused; a task never
   takes the shown space's folder.
+- `projects`: named homes on one machine that hold several tasks, `[{ "id", "label", "area",
+  "folder" }]` plus `machine` (the hc machine it lives on; none: this computer). `id`: letters,
+  digits, `.`, `_`, `-`, never `none`; `label`: what the list shows; `folder`: any folder (`~` is
+  that machine's home; `tower-project` takes only absolute, `~` or `~/…`, never a home folder or `/`).
+  A task is in a project when its lead carries `task.project=<id>`. `tower-project` (below)
+  writes this key for you.
 - `skill`: the skill leads and the Eye follow (default `"tower"`); `null` sends the full rules
   (`contract`) in the first message instead.
 - `contract`: those full rules, as text (`{id}` is the task id).
@@ -115,11 +121,14 @@ The Eye on Codex, leads on Opus, workers on Sonnet:
   for a pull request link; `sh -c 'mkdir -p … && printf … >> …'` to append a line to
   `~/.config/agent-tower/use.jsonl` when you switch a view, shape or variant; `mkdir` and
   `hc read <agent> --lines 18` for Timeline's record (above). It reads
-  `~/.config/agent-tower/config.json` (else `~/.config/agent-tasks/`).
+  `~/.config/agent-tower/config.json` (else `~/.config/agent-tasks/`), and writes it only for
+  `tower-project new` (one more project, over the text it read).
 - **Herdr:** `terminal.pin` (Pin to the top), `terminal.keep` and `space.select` (Keep),
   `space.rename` and `tab.rename` (names, each after an `hc label` of `tower.space-name` or
   `tower.tab-name` on a terminal in it), and `hc label <worker> herdr.space=… herdr.tab=…` to give a worker on
   another machine a space of its own there.
+- **A project's machine:** `sh -c 'mkdir -p <folder>/tasks <folder>/.chains'` for `tower-project
+  new`; for a start in it, `pwd -P` in its folder and `mkdir -p` of the task's folder under `tasks/`.
 - **The machine a task's lead runs on:** before a start, one small script per worker agent,
   `~/.config/agent-tower/bin/worker-<agent id>` (`exec <the agent's argv> "$@"`), which the lead
   gets as `$TOWER_WORKER`, so an argv with quotes in it reaches workers intact.
@@ -205,6 +214,36 @@ The Eye on Codex, leads on Opus, workers on Sonnet:
   once; only a name someone typed is kept. `tower-names` shows what it would rename
   (`--apply` does it; `--named` also replaces names you typed).
 - `tower-eye status|start|end [--area <id>]` shows, starts or ends an area's Eye without a click.
+- Right-click a task for Move to project (in an area with projects).
+
+## Projects
+
+A project is a named home for a field of work that lasts (a garden, a robot arm): many tasks over
+months that share one folder and one memory. A task is still one piece of work; it sits loose or
+in one project, and a project belongs to one area. A project made by Tower lives at
+`~/projects/<id>/` on its machine: `tasks/<slug>-<task id>/` per task (its brief, notes, results)
+and `.chains/` (the project's chain, named after its id). It may hold several repos or none.
+
+- In an area with projects the list starts with Pinned and Needs you (a project task that needs you
+  sits there, its project's label beside its title, until it no longer needs you), then a row per project (its tasks' counts; "No tasks"
+  when it has none), its tasks under it, then the loose tasks as before. Click a project row to
+  fold it; right-click for New task (the composer, "in <project>" on). A task's menu has Move to
+  project.
+- A project task's lead starts in the project's root and keeps its papers in its task folder; its
+  first message says both. Following the skill it first loads the project's chain and reads
+  `PLAN.md` and the project's `AGENTS.md` or `CLAUDE.md` (each if there), and at the end saves a
+  link to the chain and updates `PLAN.md`. The recipe gives the agents and rules, the project the
+  machine and folder.
+- `tower-project new <id> --label <Label> [--area <id>] [--machine <m>] [--folder <path>]` makes
+  the folder (with `tasks/` and `.chains/`) on the machine (default `~/projects/<id>` on the area's
+  first machine, else this computer) and adds the project to the settings, keeping every other key
+  and any save made meanwhile (the file is written back as JSON with 2-space indents). It refuses
+  a taken id or a folder it can't make. `--folder` registers a folder where it is.
+- `tower-project ls [--area <id>]` lists them; `tower-project move <task id> <project id | none>`
+  relabels the task's lead and moves no files; the project must be on the machine the task's lead
+  runs on.
+- `tower-new --project <id> <recipe id> "<words>"` starts a task in a project (the recipe must be
+  of the project's area).
 
 ## The Eye
 
@@ -215,7 +254,9 @@ End. A waiting Eye counts in its area's red number. It runs on this computer in 
 environment beside `TOWER_NEW` and `TOWER_CONFIG`.
 
 An Eye names each task it starts: `tower-new --title "<Name>" [--yours] <recipe id> "<words>"`
-(`--yours` when you gave the name). An Eye gives a task whose lead ended a fresh one with
+(`--yours` when you gave the name). It starts work that belongs to a project of its area in it
+(`--project`), loose when none fits, and asks when unsure; it makes a project only when you ask
+(`tower-project new`) and moves a task only on your word. An Eye gives a task whose lead ended a fresh one with
 `tower-new --task <id> <recipe id> "<words>"` (`--as worker` adds a worker instead), never a new
 task.
 
@@ -312,5 +353,5 @@ keep their asks and Done messages cut short, so treat them like their transcript
   doesn't count, and what you typed is never recorded.
 
 Words: an **Eye** is an area's agent you tell what you want; an **area** is Work or Personal; a **task**
-is one piece of work; its **lead** plans and delegates; **workers** do the parts; a
+is one piece of work; a **project** is a named home on one machine for many tasks; its **lead** plans and delegates; **workers** do the parts; a
 **recipe** says where and with which agent a lead starts.

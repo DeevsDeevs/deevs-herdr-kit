@@ -1,0 +1,83 @@
+#!/bin/sh
+# tower-project new <id> --label <Label> [--area <id>] [--machine <m>] [--folder <path>]
+# tower-project ls [--area <id>]
+# tower-project move <task id> <project id | none>
+# Projects: a named home on one machine that holds several tasks (the settings' "projects").
+# new makes the folder with tasks/ and .chains/ on the machine (default: ~/projects/<id> on the area's
+# first machine, else this computer; --machine "" is this computer; --folder registers any folder,
+# existing or not) and adds the project to the settings file, written only over the text it read, so
+# a concurrent edit is kept; it refuses an id that is taken or a folder it can't make. ls lists the
+# projects with their tasks. move labels the task's lead task.project=<id> (none: no project) and
+# moves no files.
+# Agent Tower (the Herdr mod) does it: the request goes to ~/.config/agent-tower/inbox as tower-new's
+# do; the answer is printed. An Eye (TOWER_AREA set) acts on its own area only. Exits 0 when done, 1
+# when not, 2 on wrong usage.
+set -u
+usage='usage: tower-project new <id> --label <Label> [--area <id>] [--machine <m>] [--folder <path>] | ls [--area <id>] | move <task id> <project id | none>'
+bad() { echo "$usage" >&2; exit 2; }
+esc() {
+  printf '%s' "$1" | tr -d '\001-\010\013\014\016-\037\177' | awk 'BEGIN { ORS = "" } { gsub(/\\/, "\\\\"); gsub(/"/, "\\\""); gsub(/\t/, "\\t"); gsub(/\r/, "\\r"); if (NR > 1) printf "\\n"; print }'
+}
+[ $# -ge 1 ] || bad
+what="$1"
+shift
+fields=""
+case "$what" in
+  new)
+    [ $# -ge 1 ] || bad
+    fields="\"id\": \"$(esc "$1")\""
+    shift
+    label=""
+    while [ $# -gt 0 ]; do
+      [ $# -ge 2 ] || bad
+      case "$1" in
+        --label) label="$2" ;;
+        --area) fields="$fields, \"area\": \"$(esc "$2")\"" ;;
+        --machine) fields="$fields, \"machine\": \"$(esc "$2")\"" ;;
+        --folder) fields="$fields, \"folder\": \"$(esc "$2")\"" ;;
+        *) bad ;;
+      esac
+      shift 2
+    done
+    [ -n "$label" ] || bad
+    fields="$fields, \"label\": \"$(esc "$label")\""
+    ;;
+  ls)
+    if [ $# -gt 0 ]; then
+      [ $# -eq 2 ] && [ "$1" = --area ] || bad
+      fields="\"area\": \"$(esc "$2")\""
+    fi
+    ;;
+  move)
+    [ $# -eq 2 ] || bad
+    fields="\"task\": \"$(esc "$1")\", \"to\": \"$(esc "$2")\""
+    ;;
+  *) bad ;;
+esac
+dir="${AGENT_TOWER_DIR:-$HOME/.config/agent-tower}"
+mkdir -p "$dir/inbox" "$dir/outbox" || exit 1
+id="req-$(date +%s)-$$"
+by=""
+[ -n "${TOWER_AREA:-}" ] && by=", \"by\": \"$(esc "$TOWER_AREA")\""
+# Written aside, then moved in, so the mod never reads half a request.
+printf '{ "projects": { "do": "%s"%s }%s, "at": %s000 }\n' "$what" "${fields:+, $fields}" "$by" "$(date +%s)" > "$dir/inbox/.$id.tmp" || exit 1
+mv "$dir/inbox/.$id.tmp" "$dir/inbox/$id.json" || exit 1
+show() {
+  python3 -c 'import json, sys
+a = json.load(sys.stdin)
+print(a.get("text") or a.get("why") or json.dumps(a))' < "$1" 2>/dev/null || cat "$1"
+}
+i=0
+while [ $i -lt 25 ]; do
+  if [ -f "$dir/outbox/$id.json" ]; then
+    show "$dir/outbox/$id.json"
+    answer=$(tr -d '\n' < "$dir/outbox/$id.json")
+    rm -f "$dir/outbox/$id.json"
+    case "$answer" in *'"ok":true'*|*'"ok": true'*) exit 0 ;; *) exit 1 ;; esac
+  fi
+  sleep 1
+  i=$((i + 1))
+done
+rm -f "$dir/inbox/$id.json"
+echo 'No answer in 25 seconds: Agent Tower is not showing in Herdr on this computer (then nothing was done), or it is still at it and may yet finish; tower-project ls shows what is there.' >&2
+exit 1

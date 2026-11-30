@@ -173,6 +173,26 @@ One column on `chrome`, 13px text, in the vocabulary of Herdr's shipped `agents`
   open (one fold per area). Folds and opens are kept in shared state, so an area switch keeps
   them. Earlier: one 24px line per task, newest first, nothing under it. Done shows at most 5 rows, then a 26px "N more" row in `dim` at the
   sub-row inset that shows the rest ("Show fewer" folds them again).
+- **Projects** (`projects` in the settings): in an area that has any, the list starts with Pinned
+  and Needs you, then one row per project of the area, in the settings' order, a project without
+  tasks too, each followed by its tasks (those whose lead carries `task.project=<its id>`), ordered
+  as the groups order them (pinned, done, working, idle, earlier; no group labels inside a project;
+  an earlier task keeps its one-line row); then the other loose groups, as before. A project task
+  that needs you is not under its project: it is in Needs you with the loose ones (in the rail too),
+  its project's label as its row's note (" · <label>", where the space name would be; a repeated
+  title's note wins), and goes back under its project once it no longer needs you. A
+  project row has a group label's grammar (24px, 11px, 10px above it but the first): the
+  `folder` glyph (12px `dim`), the label (`foreground`, medium, at most 160px), then its tasks'
+  counts in the list's words, Herdr's order, "1 needs you · 2 working · 3 idle" (`dim`, the
+  needs-you count in `blocked`; the count includes tasks raised into Needs you), "No tasks" when
+  it has none; a `chevron-right` while folded.
+  Tooltip: its folder and machine. A click folds it (kept with the other folds,
+  `project:<id>`); a right-click opens its menu (250px): "New task" (`plus`), which opens the
+  composer with an "in <label>" chip on (a click on the chip turns it off: a loose task as
+  before; Herdr's "New space" chip is left out while it is on; the hint's "on <machine>" is the
+  project's). A starting task of a project shows under its row. A task whose project is unknown
+  or of another area is loose. The rail, the search results and the other views draw no
+  project rows. An area without projects draws exactly as before them.
 - **An item row**, Herdr's agent row: 8px side and 5px vertical padding, 8px corners,
   hover `hover`, `selected` when it is the selected item (below), no tooltip on the row (it
   covered the next row's wait line); the title has one, the whole title, only when it is too
@@ -299,7 +319,10 @@ One column on `chrome`, 13px text, in the vocabulary of Herdr's shipped `agents`
   `pin-off`, one item whose lead has not ended), "Rename" (`square-pen`, not in the rail,
   which has no row to rename in), "New lead" (`plus`, one task, not in the rail), "Restart lead"
   (`terminal`, one task whose lead reads "lead ended" and whose conversation is known, the rail
-  too), "Make a
+  too), "Move to project" (`folder`, one task with a live lead whose area has projects; the
+  popup turns into its area's projects, the one it is in in medium, then "No project" (`x`); a
+  pick labels the lead `task.project=<id>`, or empty, and moves no files; only projects on the
+  machine the task's lead runs on are listed), "Make a
   task" (`plus`, for an agent that is not a task or a space of only shells),
   "End task…", "End agent…" for an unlabelled agent, "End all 6…" on a merged row (Herdr's
   word for a terminal and what it started; "Close" is for spaces and panes),
@@ -531,7 +554,7 @@ come from the app's program table.
   area's `eye.folder`, else `<eye.folder>/<area id>`, else `<tower folder>/eye/<area id>`
   (a `/` in the id becomes `-`; made if missing), with the area's `eye.agent`, else
   `roles.eye` (an unknown agent id falls back to it, with a toast once a day), run through
-  `env TOWER_NEW=<mod folder>/tower-new TOWER_CONFIG=<the settings file the mod really read>
+  `env TOWER_NEW=<mod folder>/tower-new TOWER_PROJECT=<mod folder>/tower-project TOWER_CONFIG=<the settings file the mod really read>
   TOWER_AREA=<area id>` (and `AGENT_TOWER_DIR` in a sandbox); then its terminal is labelled
   `tower.eye=1 tower.area=<area id>` in one call, found the way a new lead is. Its first
   message (`model.eyeMessage(config, area)`): the global `eye.rules`, then the area's, then
@@ -570,13 +593,56 @@ come from the app's program table.
     `tower-new` doesn't check its area. `end` ends that area's own Eye only; the older Eye for
     every area is refused ("end it from its menu"). From an Eye (`TOWER_AREA` set, sent as
     `by`), `start` and `end` act on its own area only; `status` sees all.
+- **Projects**: a project is a named home on one machine that holds several tasks; a task is
+  still one piece of work and sits loose or in one project, which belongs to one area. Settings:
+  `projects: [{id, label, area, machine?, folder}]` (`id`: letters, digits, `.`, `_`, `-`, up to
+  40, unique, never `none`; `label` is only what the list shows). A task is in a project when its lead carries
+  `task.project=<id>`; nothing else says so. A project made by Tower lives at `~/projects/<id>/`
+  on its machine with `tasks/` (one folder per task: `tasks/<slug>-<task id>`, its brief, notes and
+  results) and `.chains/` (the project's memory, its chain named after its id; each task's lead
+  saves its own links in a chain named after its task id there, and a new lead goes on from that
+  chain); the folder may
+  hold several repos or none, and any existing folder can be registered as one.
+  - **A start in a project** (the composer's "in <label>", `tower-new --project <id>`): the
+    project gives the machine and the folder, the recipe (which must be of the project's area,
+    as an Eye's must be of its own) the lead and worker agents and the rules: one recipe list
+    serves loose and project tasks, and the Eye keeps choosing a recipe by what was asked, as
+    before. A project that is not of the Eye's area, or not the recipe's, is refused with its
+    reason, as a recipe of another area is. The project's folder's real path is asked on its
+    machine (`pwd -P`; not there: refused, "the project's folder … is not there on …"), then
+    `<folder>/tasks/<slug>-<task id>` is made there (as a loose task's folder), and the lead's
+    space starts in the project's root. Its first message holds one more line after the
+    recipe's rules: `This task is in the project "<label>" (id <id>), at <root>; its chain is
+    <id> there. Your task's folder, for your own papers: <task folder>.` Its one label call adds
+    `task.project=<id>`. A new lead of a project task (New lead) starts where the old one did,
+    keeps `task.project`, and gets the same line, its task folder found under `tasks/`
+    (`*-<task id>`), else the folder it starts in (a task moved into the project keeps its own).
+  - **`tower-project`** (beside `tower-new`; the Eye gets its path as `$TOWER_PROJECT`), through
+    the inbox as `{projects: {do, …}, by, at}`:
+    `new <id> --label <Label> [--area <id>] [--machine <m>] [--folder <path>]` checks the id
+    (refused when taken or malformed) and the area (default: the Eye's, else the default area;
+    an Eye only its own), makes the folder with `tasks/` and `.chains/` on the machine (default:
+    the area's first machine, else this computer; `--machine ""` is this computer; default
+    folder `~/projects/<id>`; a folder must be absolute, `~` or `~/…` without `..`, and never a
+    home folder or `/`; a folder it can't make is refused and nothing is written), then
+    adds the project to the settings file the mod read (else `<tower dir>/config.json`): it
+    reads the text, appends to `projects` (every other key kept, the file written back as JSON
+    with 2-space indents; refused, naming the entry, when the list would still be in the wrong
+    shape, since the settings would then drop it whole), and writes with `writeTextFile`'s expected text, so a save made
+    meanwhile makes it read again and add to that (five tries); then every copy reads the
+    settings again. `ls [--area <id>]` prints one line per project: `id · label · area ·
+    machine · folder · N tasks`. `move <task id> <project id | none>` labels the task's lead
+    `task.project=<id>` (empty for none) and moves no files; a project of another area or on another
+    machine than the task's lead, a task of another area than the Eye's, or a task whose lead has ended is refused.
 - **The inbox**, how the Eye starts tasks exactly as the composer does: `tower-new`
   writes `<tower dir>/inbox/<id>.json` (`{recipe, words, agent?, area?, task?, as?, at}`,
   `area` from `TOWER_AREA` when set, `task` and `as` from `--task <id>` and `--as lead|worker`,
-  `title` and `yours` from `--title "<Name>"` and `--yours`; written aside and moved in) and waits up to 25 seconds for `outbox/<id>.json`, printing it as
-  one line of JSON. `tower-new [--title "<Name>" [--yours]] [--task <id> [--as lead|worker]]
-  <recipe id> "<words>" [agent id]` (`--as` without `--task`, `--yours` without `--title`, an
-  empty `--title` or `--title` with `--task` are wrong usage) exits 0 when started, 1 when not, 2
+  `title` and `yours` from `--title "<Name>"` and `--yours`, `project` from `--project <id>`;
+  written aside and moved in) and waits up to 25 seconds for `outbox/<id>.json`, printing it as
+  one line of JSON. `tower-new [--title "<Name>" [--yours]] [--project <id> | --task <id> [--as
+  lead|worker]] <recipe id> "<words>" [agent id]` (`--as` without `--task`, `--yours` without
+  `--title`, an empty `--title`, `--title` with `--task` or `--project` with `--task` are wrong
+  usage) exits 0 when started, 1 when not, 2
   on wrong usage. A title that is only spaces is refused, "the title is empty". The docked copy (never a window) watches the inbox with `watchFolder`,
   scans it at start and on a 5 s tick, and acts only while it holds the lease file
   `<tower dir>/inbox.lease` (`model.leaseKeeper`; renewed every 10 s, free 20 s after the
@@ -979,6 +1045,7 @@ come from the app's program table.
      recipes: [{ id, label, area, machine?: name, folder?: path, rules?: [text],
                  lead?: id, worker?: id, argv?: [..] (old files) }],
      skill: name | null, contract: text with {id}, taskRoot?: path (default "~/tasks"),
+     projects?: [{ id, label, area, machine?: name, folder: path }],
      doneSignal?: "dot" | "pulse" | "line" | "off",
      eye?: { folder?: path | null, rules?: [text] }, perf?: boolean }`.
   An area's `layout` is its own window, `views` the views it offers (the first is where it
@@ -1098,7 +1165,8 @@ come from the app's program table.
 - A fast namer can answer before `terminals()` shows the `task.by=raw` just written: the
   name is dropped only when `task.by` is there and not `raw`.
 - `tower-new` is run directly as `"$TOWER_NEW"`, so it must stay executable; it is plain `sh`
-  and uses only `awk`, `date`, `mv`, `mkdir`, `tr`, `sleep` and `rm`.
+  and uses only `awk`, `date`, `mv`, `mkdir`, `tr`, `sleep` and `rm`. `tower-project` too
+  (`"$TOWER_PROJECT"`), and `python3` to print the answer's text.
 - A copy that reloads hands the inbox over through the lease file: released on close,
   otherwise free 20 s after its last renewal (renewed every 10 s).
   Until a new key is written, `changes`, `seen`, `titles` and `areaLeft` are read from the
