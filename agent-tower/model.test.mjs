@@ -262,14 +262,20 @@ const leadRules = [
   "hc file read --on <machine> <path>",
   "Start the last message of every turn with one or two plain sentences, no ids or paths: where the task stands, what happens now. Details after.",
   "At a milestone save a chain link",
-  "A task in a project (your first message names the project and your task's folder): before anything else load the project's chain, the chain named after the project's id in its .chains folder (chains), and read its plan page (PLAN.md at the project's root) and its instructions file (AGENTS.md or CLAUDE.md there), each if there.",
-  "Keep your own papers (brief, notes, results) in your task's folder and save your own links in the chain named after your task id; workers start in the project's root or under it. When the work is done, save a link to the project's chain and bring the plan page up to date.",
+  "A task in a project (your first message names the project and your task's folder): before anything else load the project's chain, the chain named after the project's id in its .chains folder (chains), and read its plan page (PLAN.md at the project's root) and its instructions file (AGENTS.md or CLAUDE.md there), each if there",
+  // A new project has no chain yet: the lead goes on, and its first link to the project's chain makes it.
+  "(a new project has none yet; the first link saved to the project's chain makes it).",
+  // Its own chain from the start, so a new lead never has to guess among the project's chains.
+  "Keep your own papers (brief, notes, results) in your task's folder and save your own links in the chain named after your task id, the first right after those reads unless you are a new lead taking over: the task and what you were asked, in a line or two.",
+  "Workers start in the project's root or under it. When the work is done, save a link to the project's chain and bring the plan page up to date.",
   "A task that outgrows a task (many pieces over weeks that should share one home and one memory): tell the person it should be a project and propose a name for it, through task.ask; never ask them to edit the settings.",
   "When the work is done, say so; leave ending the workers to the person.",
   "A new lead whose first message says the earlier lead still runs: before anything else hc send it this one message:",
   "\"A new lead, $HC_TERMINAL_ID, has taken over this task. Save a chain link with where the task stands, what waits on the person, which workers run and what each was asked, and hc send me only the chain's name. Then stop leading: clear your task.ask, start no more workers, send nothing to the person on your own, and stay to answer my questions. Pass on to the task's lead (now me) all that reaches you about this task: workers' reports, hc's notes on them, a chain's name from the lead before you, and what the person types to you (tell them a new lead leads this task).\"",
   "Wait with hc wait <its address> --timeout 100, at most twice, then load that chain (chains), and any chain name passed on to you later.",
-  "A new lead whose earlier lead has ended, is blocked on the person, or did not answer: go on from the task's terminals (hc read each) and the chain named after the task's id, else the newest chain in the task's folder, and say so to the person in your first report.",
+  // A project task's lead runs in the project's root, whose .chains holds every task's chain: no
+  // "newest" there. A loose task keeps the newest chain in its folder.
+  "A new lead whose earlier lead has ended, is blocked on the person, or did not answer: go on from the task's terminals (hc read each) and the chain named after the task's id; without one, from the newest chain in the task's folder, or in a project from the project's chain and the papers in your task's folder, never another task's chain; and say so to the person in your first report.",
   "Never answer a blocked earlier lead's prompt (no hc keys, no hc send --force): set task.ask asking the person to end it or answer its prompt and tell you; on the next turn, send it the message above if it still runs.",
   "A new lead sets task.ask again for what still waits on the person: the question your first message quotes, or one in the chain.",
   "Workers you did not start are not your children: find them with hc ls --json --label task.id=",
@@ -300,7 +306,8 @@ assert.ok(model.firstMessage({ id: "r" }, { ...fullDefault, skill: "kit" }, "x1"
 const noSkillMsg = model.firstMessage({ id: "r" }, { ...fullDefault, skill: null }, "x1", "w");
 assert.ok(noSkillMsg.includes("You are a worker on task x1.\"") && !noSkillMsg.includes("skill if you have it"));
 const { readFileSync, existsSync } = await import("node:fs");
-const skillFile = `${process.env.HOME}/.agents/skills/tower/SKILL.md`;
+// TOWER_SKILL_FILE: a skill not installed yet (a change to it, checked before it is merged).
+const skillFile = process.env.TOWER_SKILL_FILE ?? `${process.env.HOME}/.agents/skills/tower/SKILL.md`;
 if (existsSync(skillFile)) {
   const skillText = readFileSync(skillFile, "utf8");
   inOrder(skillText.slice(skillText.indexOf("## Lead"), skillText.indexOf("## Worker")).replace(/`/g, "").replace(/\s+/g, " "), "skill");

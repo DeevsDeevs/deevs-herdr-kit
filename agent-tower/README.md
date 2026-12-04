@@ -231,8 +231,10 @@ and `.chains/` (the project's chain, named after its id). It may hold several re
   project.
 - A project task's lead starts in the project's root and keeps its papers in its task folder; its
   first message says both. Following the skill it first loads the project's chain and reads
-  `PLAN.md` and the project's `AGENTS.md` or `CLAUDE.md` (each if there), and at the end saves a
-  link to the chain and updates `PLAN.md`. The recipe gives the agents and rules, the project the
+  `PLAN.md` and the project's `AGENTS.md` or `CLAUDE.md` (each if there; a new project has no chain
+  until the first link saved to it), saves a first link in a chain named after its task id, and at
+  the end saves a link to the project's chain and updates `PLAN.md`. A new lead of the task goes on
+  from the task's chain, else from the project's chain and the task folder, never another task's. The recipe gives the agents and rules, the project the
   machine and folder.
 - `tower-project new <id> --label <Label> [--area <id>] [--machine <m>] [--folder <path>]` makes
   the folder (with `tasks/` and `.chains/`) on the machine (default `~/projects/<id>` on the area's

@@ -28,6 +28,11 @@ export const exec = (cmd, args = [], opts = {}) => {
     if (fx().noMkdir) return Promise.resolve({ code: 1, stdout: "", stderr: "mkdir: Permission denied" });
     return Promise.resolve({ code: 0, stdout: `${args[3].replace(/^~/, "/home/me")}\n`, stderr: "" });
   }
+  // A project task's folder (model.PROJECT_TASK_DIR_SCRIPT): <project folder>/tasks/made-up-<task id>,
+  // ~ as the made-up home; none with fx().noTaskDir (a task moved into the project).
+  if (cmd === "sh" && args[2] === "dir" && args[1].includes("/tasks/")) {
+    return Promise.resolve(fx().noTaskDir ? { code: 1, stdout: "", stderr: "" } : { code: 0, stdout: `${args[3].replace(/^~/, "/home/me")}/tasks/made-up-${args[4]}`, stderr: "" });
+  }
   // The first of a task's folders that is there (model.FIRST_DIR_SCRIPT); fx().gone lists those that are not.
   if (cmd === "sh" && args[2] === "dir") {
     (fx().looked ??= []).push([opts.on ?? null, ...args.slice(3)]);
