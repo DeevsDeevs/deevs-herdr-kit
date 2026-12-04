@@ -600,8 +600,10 @@ come from the app's program table.
   `task.project=<id>`; nothing else says so. A project made by Tower lives at `~/projects/<id>/`
   on its machine with `tasks/` (one folder per task: `tasks/<slug>-<task id>`, its brief, notes and
   results) and `.chains/` (the project's memory, its chain named after its id; each task's lead
-  saves its own links in a chain named after its task id there, and a new lead goes on from that
-  chain); the folder may
+  saves its own links in a chain named after its task id there, the first right after reading the
+  project's chain and plan, and a new lead goes on from that chain, or without one from the
+  project's chain and its task folder, never from another task's; a new project has no chain until
+  the first link saved to it makes one); the folder may
   hold several repos or none, and any existing folder can be registered as one.
   - **A start in a project** (the composer's "in <label>", `tower-new --project <id>`): the
     project gives the machine and the folder, the recipe (which must be of the project's area,

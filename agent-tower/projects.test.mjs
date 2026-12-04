@@ -314,4 +314,26 @@ const lead = (address, id, labels = {}) => ({ address, state: "live", status: "i
   pm.render(cx);
   assert.deepEqual(fx.texts, ["New task"]);
 }
+// A new lead of a project task (tower-new --task, the menu's New lead): it starts where the earlier
+// lead runs, the project's root, and its first message carries the project as a first lead's does:
+// id, root and the task's folder under tasks/. A task moved into the project has none there: its
+// papers stay in its own folder, which the line names instead.
+{
+  const fx = world({ ...SETTINGS, projects: [{ id: "north-field", label: "North field", area: "personal", folder: "~/projects/north-field" }] });
+  fx.fixture.terms = [{ ...lead("t1", "k1", { "task.project": "north-field" }), cwd: "/home/me/projects/north-field" }, lead("t2", "k2", { "task.project": "north-field" })];
+  const { ask } = await copy();
+  const a = await ask({ task: "k1", recipe: "personal-lead", words: "made-up gate words" });
+  assert.ok(a.ok && a.as === "lead", JSON.stringify(a));
+  await settle();
+  const args = fx.runs.filter((r) => r[0] === "space.new").at(-1)[1];
+  assert.equal(args.folder, "/home/me/projects/north-field");
+  assert.ok(args.task.includes("You are the new lead of task k1"), args.task);
+  assert.ok(args.task.includes(`This task is in the project "North field" (id north-field), at /real~/projects/north-field; its chain is north-field there. Your task's folder, for your own papers: /home/me/projects/north-field/tasks/made-up-k1.`), args.task);
+  fx.noTaskDir = true;
+  const b = await ask({ task: "k2", recipe: "personal-lead", words: "made-up words" });
+  assert.ok(b.ok, JSON.stringify(b));
+  await settle();
+  const moved = fx.runs.filter((r) => r[0] === "space.new").at(-1)[1];
+  assert.ok(moved.task.includes("(id north-field), at /real~/projects/north-field; its chain is north-field there. Your task's folder, for your own papers: /home/me/tasks/k2."), moved.task);
+}
 console.log("projects ok");
