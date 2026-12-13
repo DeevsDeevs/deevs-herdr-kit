@@ -3,10 +3,8 @@
 // path and text is invented.
 //
 // buildFixture(preset = "big") → { now, terms, agents, spaces, machines, config, files, towerDir, counts, readOut }
-//   big: 150 terminals on three machines, 60 tasks in three areas, a month of history with a full task
-//        file per task (index.json, tasks/*.json), a day of rebuilt past for every agent, 900 KiB of screens.
-//   mac: 86 recorded lanes, 415 events over two weeks, a 39 KB backfill.json over ~100 terminals,
-//        490 KB of screens; no task files (the record before the long past moved).
+//   big: 150 terminals on three machines, 60 tasks in three areas, a month of history.
+//   mac: about 100 terminals on two machines, 15 tasks over two weeks.
 
 const MIN = 60e3;
 const H = 60 * MIN;
@@ -15,19 +13,10 @@ export const HOME = "/home/me";
 export const TOWER = `${HOME}/.config/agent-tower`;
 
 export const PRESETS = {
-  big: { tasks: 60, terminals: 150, machines: [null, "work-vps", "lab-box"], historyDays: 30, taskFiles: true, eventsDays: 2,
-    backfillPerAgent: true, screensBytes: 900 * 1024, agentsPerTask: [40, 22, 15, 12, 10, 8, 6, 6, 5, 5, 4, 4, 4, 3, 3, 3, 3, 2, 2, 2] },
-  mac: { tasks: 15, terminals: 100, machines: [null, "work-vps"], historyDays: 14, taskFiles: false, eventsDays: 14, lanes: 86, events: 415,
-    allTerminals: true, backfillBytes: 39 * 1024, screensBytes: 490 * 1024, agentsPerTask: [30, 14, 10, 8, 6, 5, 4, 4, 3, 3, 2, 2, 2, 1, 1] },
-  // A Mac that slept for hours, waking a few seconds every quarter hour: each wake left one more gap.
-  // gaps: 175 lanes, 778 events, 85 gaps (71 of Herdr, 14 of two machines) 4-6 s apart.
-  gaps: { tasks: 31, terminals: 175, machines: [null, "work-vps", "lab-box"], historyDays: 3, taskFiles: false, eventsDays: 2, lanes: 175, events: 778,
-    allTerminals: true, backfillBytes: 39 * 1024, screensBytes: 100 * 1024, agentsPerTask: [30, 20, 15, 12, 10, 8, 8, 6, 6, 5, 5, 4, 4, 4, 3, 3, 3, 3, 2, 2],
-    gaps: { herdr: 71, machine: 14, apart: [4e3, 6e3] } },
-  // Ten times that, 40-90 s apart (too far to join): what the drawing itself must carry.
-  gaps10: { tasks: 31, terminals: 175, machines: [null, "work-vps", "lab-box"], historyDays: 8, taskFiles: false, eventsDays: 7, lanes: 175, events: 8000,
-    allTerminals: true, backfillBytes: 39 * 1024, screensBytes: 100 * 1024, agentsPerTask: [30, 20, 15, 12, 10, 8, 8, 6, 6, 5, 5, 4, 4, 4, 3, 3, 3, 3, 2, 2],
-    gaps: { herdr: 710, machine: 140, apart: [40e3, 90e3] } },
+  big: { tasks: 60, terminals: 150, machines: [null, "work-vps", "lab-box"], historyDays: 30,
+    agentsPerTask: [40, 22, 15, 12, 10, 8, 6, 6, 5, 5, 4, 4, 4, 3, 3, 3, 3, 2, 2, 2] },
+  mac: { tasks: 15, terminals: 100, machines: [null, "work-vps"], historyDays: 14,
+    allTerminals: true, agentsPerTask: [30, 14, 10, 8, 6, 5, 4, 4, 3, 3, 2, 2, 2, 1, 1] },
 };
 
 function rng(seed) {
@@ -40,15 +29,6 @@ function rng(seed) {
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
-
-export const utf8 = (s) => {
-  let b = 0;
-  for (const c of s) {
-    const p = c.codePointAt(0);
-    b += p < 0x80 ? 1 : p < 0x800 ? 2 : p < 0x10000 ? 3 : 4;
-  }
-  return b;
-};
 
 const TOPICS = ["ledger export", "rate limiter", "billing sync", "search index", "bird feeder", "tax forms", "garden plan", "invoice parser",
   "release notes", "backup check", "recipe box", "budget sheet", "docs site", "sensor logger", "router setup", "fund review", "bond ladder",
@@ -63,33 +43,6 @@ const PROGRAMS = {
   pi: { key: "pi", name: "pi", agent: true },
   zsh: { key: "shell", name: "zsh", shell: true, agent: false },
 };
-
-function screen(r, chars) {
-  const rows = ["╭" + "─".repeat(70) + "╮"];
-  while (rows.length * 73 < chars - 146) {
-    const fill = `│ ● ${ROLES[Math.floor(r() * ROLES.length)]} ${"▏▎▍▌▋▊▉█"[Math.floor(r() * 8)].repeat(Math.floor(r() * 30))}`;
-    rows.push(fill.padEnd(71, " ") + "│");
-  }
-  rows.push("╰" + "─".repeat(70) + "╯");
-  return rows.join("\n").slice(-1500);
-}
-
-// Sleep cycles back from now: Herdr gaps of 10 to 16 minutes, `apart` ms between them; every few of
-// them a machine's gap too (hc's link drops while the Mac sleeps), the machines taking turns.
-function sleepGaps(P, r, now) {
-  const out = [];
-  const every = Math.max(1, Math.floor(P.gaps.herdr / Math.max(1, P.gaps.machine)));
-  const ms = P.machines.filter(Boolean);
-  let to = now - 10 * MIN;
-  for (let i = 0; i < P.gaps.herdr; i++) {
-    const from = Math.round(to - (10 + r() * 6) * MIN);
-    out.push({ m: "herdr", from, to: Math.round(to) });
-    const k = Math.floor(i / every);
-    if (i % every === 0 && k < P.gaps.machine) out.push({ m: ms[k % ms.length], from: from + 2e3, to: Math.round(to) + 1e3 });
-    to = from - P.gaps.apart[0] - r() * (P.gaps.apart[1] - P.gaps.apart[0]);
-  }
-  return out;
-}
 
 export function buildFixture(preset = "big", { now = Date.UTC(2026, 10, 15, 12), seed = 7 } = {}) {
   const P = typeof preset === "string" ? PRESETS[preset] : preset;
@@ -151,95 +104,8 @@ export function buildFixture(preset = "big", { now = Date.UTC(2026, 10, 15, 12),
   const liveAgents = terms.filter((t) => t.program?.agent && t.state === "live").map((t) => ({ address: t.address, status: t.status, pane: null }));
   const machines = P.machines.filter(Boolean).map((name) => ({ name, layout: "connected" }));
 
-  // events.json: the agents of the last eventsDays (or a fixed lane count), a few changes each.
-  const cut = now - P.eventsDays * DAY;
-  let recorded = agents.filter((a) => (a.finished ?? now) > cut).sort((x, y) => x.created - y.created);
-  if (P.lanes) recorded = [...agents].sort((x, y) => x.created - y.created).slice(-P.lanes);
-  const lanes = {};
-  for (const a of recorded) {
-    lanes[a.address] = { task: `task:${a.task}`, taskId: a.task, taskTitle: a.title, area: a.area, role: a.lead ? "lead" : "worker",
-      name: a.name, title: a.title, machine: a.machine, parent: null, created: a.created };
-  }
-  const eventCount = P.events ?? recorded.length * 8;
-  const events = [];
-  const perLane = Math.floor(eventCount / recorded.length);
-  let extra = eventCount - perLane * recorded.length;
-  for (const a of recorded) {
-    const k = perLane + (extra-- > 0 ? 1 : 0);
-    const from = Math.max(a.created, cut);
-    const end = a.finished ?? now;
-    for (let i = 0; i < k; i++) {
-      const at = Math.round(from + ((i + 0.5) / k) * (end - from));
-      const s = i === k - 1 && a.finished ? "ended" : i % 4 === 2 ? "blocked" : i % 4 === 3 ? (a.lead ? "done" : "idle") : i % 2 ? "idle" : "working";
-      events.push({ a: a.address, s, turn: i + 1, at, msg: s === "blocked" ? pick(ASKS) : s === "done" ? pick(DONES) : null });
-    }
-  }
-  events.sort((x, y) => x.at - y.at);
-  const looks = events.filter((_, i) => i % 3 === 0).map((e) => ({ a: e.a, at: e.at + 30e3 }));
-  const gaps = P.gaps ? sleepGaps(P, r, now) : [{ m: "herdr", from: now - DAY - 8 * H, to: now - DAY }, ...(P.machines[1] ? [{ m: P.machines[1], from: now - 30 * H, to: now - 29 * H }] : [])];
-  const files = {};
-  files[`${TOWER}/timeline/events.json`] = JSON.stringify({ v: 1, beat: now - 30e3, moved: P.taskFiles ? cut : undefined, lanes, events, looks, gaps });
-
-  // The long past (timeline-long.md, Format): one full task file per task, thinned before eventsDays.
-  if (P.taskFiles) {
-    const index = { v: 1, at: now - 5 * MIN, gaps: [{ m: "herdr", from: now - 12 * DAY, to: now - 12 * DAY + 9 * H }], tasks: {} };
-    for (const [ti] of sizes.entries()) {
-      const mine = agents.filter((a) => a.ti === ti);
-      const key = `task:${mine[0].task}`;
-      const file = `tasks/${encodeURIComponent(key)}.json`;
-      const lanesOut = {};
-      for (const a of mine) {
-        if (a.created > cut) continue;
-        const until = Math.min(a.finished ?? cut, cut);
-        const sec = (t) => Math.round((t - a.created) / 1000);
-        const w = [], asks = [], done = [];
-        for (let t = a.created; t < until; t += (20 + r() * 100) * MIN) {
-          const len = (5 + r() * 40) * MIN;
-          w.push([sec(t), sec(Math.min(until, t + len))]);
-          if (r() < 0.12) asks.push([sec(t + len), sec(Math.min(until, t + len + r() * 30 * MIN)), pick(ASKS).slice(0, 120)]);
-          if (a.lead && r() < 0.05) done.push([sec(t + len), pick(DONES).slice(0, 120)]);
-        }
-        lanesOut[`${a.address}@${a.created}`] = { a: a.address, role: a.lead ? "lead" : "worker", name: a.name, title: a.title, machine: a.machine,
-          parent: null, created: a.created, ended: a.finished && a.finished <= cut ? a.finished : null, thinTo: cut, w, asks, done, events: [] };
-      }
-      const data = { v: 1, task: key, taskId: mine[0].task, title: mine[0].title, area: mine[0].area, from: mine[0].created, until: cut, ended: null, lanes: lanesOut, looks: [] };
-      const text = JSON.stringify(data);
-      files[`${TOWER}/timeline/${file}`] = text;
-      // thinned: when the writer last thinned this file (model.js writes it; not yet in the Format section).
-      index.tasks[key] = { file, taskId: mine[0].task, title: mine[0].title, area: mine[0].area, from: mine[0].created, until: cut, ended: null, thinned: now - 5 * MIN,
-        agents: mine.length, endedLanes: Object.entries(lanesOut).filter(([, l]) => l.ended != null).map(([k]) => k), bytes: utf8(text) };
-    }
-    files[`${TOWER}/timeline/index.json`] = JSON.stringify(index);
-  }
-
-  // backfill.json (toLocal's shape): a day of turns for every agent terminal, or up to backfillBytes.
-  const fill = {};
   const termAgents = terms.filter((t) => t.program?.agent);
-  const addTurn = (t) => {
-    const key = `${t.address}@${t.created_ms}`;
-    const e = (fill[key] ??= { at: now - 5 * MIN, covers: Math.max(t.created_ms, now - DAY), path: `${HOME}/.claude/projects/-home-me-work/${key.replace(/\W/g, "")}.jsonl`,
-      mtime: now / 1000, size: 200000, turns: [] });
-    const s0 = (e.turns.at(-1)?.end ?? Math.max(t.created_ms, now - DAY)) + r() * 40 * MIN;
-    if (s0 > (t.finished_ms ?? now)) return false;
-    const ask = r() < 0.15;
-    e.turns.push({ start: Math.round(s0), end: Math.round(Math.min(t.finished_ms ?? now, s0 + r() * 30 * MIN)), ended: ask ? "ask-tool" : r() < 0.2 ? "question" : "answer",
-      asks: ask ? [[Math.round(s0 + MIN), null]] : [] });
-    return true;
-  };
-  if (P.backfillPerAgent) for (const t of termAgents) while (addTurn(t));
-  else for (let i = 0; JSON.stringify(fill).length < P.backfillBytes; i++) addTurn(termAgents[i % termAgents.length]);
-  files[`${TOWER}/timeline/backfill.json`] = JSON.stringify(fill);
-
-  const screens = {};
-  let bytes = 2;
-  for (let j = 0; bytes < P.screensBytes; j++) {
-    const e = events[j % events.length];
-    const text = screen(r, 900 + r() * 600);
-    const key = `${e.a}@${e.at + Math.floor(j / events.length)}`;
-    screens[key] = text;
-    bytes += utf8(JSON.stringify(text)) + key.length + 4;
-  }
-  files[`${TOWER}/timeline/screens.json`] = JSON.stringify(screens);
+  const files = {};
   files[`${TOWER}/config.json`] = JSON.stringify(config);
 
   // What read.py would answer for a task's machine: the panel's Details card draws from it.
@@ -251,12 +117,6 @@ export function buildFixture(preset = "big", { now = Date.UTC(2026, 10, 15, 12),
   });
 
   const out = { now, terms, agents: liveAgents, spaces, machines, config, files, towerDir: TOWER, readOut };
-  out.counts = {
-    terminals: terms.length, agentTerminals: termAgents.length, tasks: sizes.length, lanes: Object.keys(lanes).length, events: events.length,
-    taskFiles: Object.keys(files).filter((f) => f.includes("/tasks/")).length,
-    taskFileBytes: Object.entries(files).filter(([f]) => f.includes("/tasks/")).reduce((n, [, t]) => n + utf8(t), 0),
-    backfillEntries: Object.keys(fill).length, backfillBytes: utf8(files[`${TOWER}/timeline/backfill.json`]),
-    screens: Object.keys(screens).length, screensBytes: utf8(files[`${TOWER}/timeline/screens.json`]), eventsBytes: utf8(files[`${TOWER}/timeline/events.json`]),
-  };
+  out.counts = { terminals: terms.length, agentTerminals: termAgents.length, tasks: sizes.length };
   return out;
 }

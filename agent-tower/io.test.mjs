@@ -1,6 +1,6 @@
-// The list's inbox and recorder under the races a review found (rdz01 review-cache-core.md 1-3): a
-// request whose batch could not be read is read on the next tick; a copy that went without closing
-// holds neither lease past 20 s; a takeover reads the record again and draws no "Herdr was closed".
+// The list's inbox under the races a review found (rdz01 review-cache-core.md 1-3): a request whose
+// batch could not be read is read on the next tick; a copy that went without closing holds no lease
+// past 20 s.
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 import { fileURLToPath } from "node:url";
@@ -22,7 +22,7 @@ const settle = async () => {
 function world(files = {}) {
   globalThis.__fx = { files, shared: {}, elements: 0, calls: 0, props: {}, execs: [], watchers: [], failFind: 0, active: true,
     fixture: { terms: [], agents: [], spaces: [], machines: [] },
-    layout: { id: "root", children: [{ id: "sidebar", size: { px: 320 } }, { id: "work-view", active: "main", children: [{ id: "main" }, { id: "tower-stage" }] }] } };
+    layout: { id: "root", children: [{ id: "sidebar", size: { px: 320 } }, { id: "work-view", active: "main", children: [{ id: "main" }] }] } };
   return globalThis.__fx;
 }
 
@@ -43,7 +43,7 @@ async function copy({ draw = true } = {}) {
   await settle();
   if (draw) v.render(cx);
   await settle();
-  // The clock moves on; the leases' and the recorder's timers run when due, as Herdr would run them.
+  // The clock moves on; the leases' timers run when due, as Herdr would run them.
   const tick = async (ms = 5000) => {
     const to = clock + ms;
     for (;;) {
@@ -111,31 +111,6 @@ const answered = (fx, id) => fx.files[`${OUTBOX}/${id}.json`] ?? null;
   assert.ok(clock - JSON.parse(fx.files[`${TOWER}/inbox.lease`]).at <= 5000, "and holds it now");
 }
 
-// 2. The recorder after a reload: the gone copy's lease is taken within 20 s, the record is read
-// again at the takeover (with a beat written after this copy started), and no gap is drawn.
-{
-  const T = clock;
-  const events = { v: 1, beat: T - 600e3, lanes: {}, events: [], looks: [], gaps: [] };
-  const fx = world({
-    [`${TOWER}/recorder.lease`]: JSON.stringify({ id: "gone", at: T - 5000 }),
-    [`${TOWER}/timeline/events.json`]: JSON.stringify(events),
-  });
-  const { v, cx, tick } = await copy();
-  assert.equal(v.holdsRecorder(), false, "not while the gone copy's lease is fresh");
-  // The gone copy renewed once more before it went, and wrote to the record.
-  fx.files[`${TOWER}/recorder.lease`] = JSON.stringify({ id: "gone", at: clock });
-  fx.files[`${TOWER}/timeline/events.json`] = JSON.stringify({ ...events, lanes: { x: { task: "agent:x" } } });
-  await tick(40000);
-  assert.equal(v.holdsRecorder(), false);
-  await tick(25000);
-  assert.equal(v.holdsRecorder(), true, "taken within a minute of the last renewal");
-  assert.ok(v.rec.lanes.x, "the record read again at the takeover");
-  v.render(cx);
-  assert.deepEqual(v.rec.gaps.filter((g) => g.m === "herdr"), [], "renewed until a minute ago: no false Herdr gap");
-  // Closing hands it over at once.
-  await v.close();
-  assert.equal(fx.files[`${TOWER}/recorder.lease`], "null");
-}
 // An idle minute asks Herdr for nothing: no redraw, no shared write; the leases cost a few writes
 // and no reads (each holder renews by writing alone).
 {
@@ -666,28 +641,6 @@ const newSpace = (fx) => fx.runs.filter((r) => r[0] === "space.new").at(-1)?.[1]
   assert.ok(notified() > n0, "and a redraw is asked for");
 }
 
-// track-fix 2: the recorder's holder records though it is never drawn (the hidden child of a stack).
-{
-  const fx = world();
-  fx.fixture.terms = [agentTerm("p2", "working", 0)];
-  const { v, cx, tick } = await copy({ draw: false });
-  await tick(2000);
-  assert.equal(v.holdsRecorder(), true, "holds the recorder");
-  const flipped = clock;
-  fx.fixture.terms = [agentTerm("p2", "done", 1)];
-  await tick(6000);
-  const rec = JSON.parse(fx.files[`${TOWER}/timeline/events.json`]);
-  const done = rec.events.find((e) => e.a === "p2" && e.s === "done");
-  assert.ok(done && done.at - flipped <= 1000, "the finish is in events.json with its time");
-  assert.ok(rec.events.some((e) => e.a === "p2" && e.s === "working"), "and the working before it");
-  assert.deepEqual(rec.gaps, [], "a holder starting with the copy draws no gap");
-  // A tick that comes five minutes late (the computer slept) marks that time as not recorded.
-  const before = clock;
-  clock += 300e3;
-  v.trackTick(cx);
-  assert.deepEqual(v.rec.gaps.map((g) => [g.from, g.to]), [[before, clock]], "a late tick's time is a gap");
-}
-
 // track-fix 5: two list copies (the docked list and the window) end with the same time: the later
 // one folds in the earlier's map before it tracks, and never stamps the flip with its own clock.
 {
@@ -715,56 +668,6 @@ const newSpace = (fx) => fx.runs.filter((r) => r[0] === "space.new").at(-1)?.[1]
   b.v.trackTick(b.cx);
   assert.deepEqual([at(a), at(b), fx.shared["agent-tower.changes"].p3.at], [t0, t0, t0], "the earlier time for the same word and turn wins");
 }
-// track-fix R1 1: a change another list copy saw first (the window ticks first and writes the map)
-// is recorded by the holder at its next tick, not up to 30 s later.
-{
-  const fx = world();
-  fx.fixture.terms = [agentTerm("p4", "working", 0)];
-  const a = await copy({ draw: false });
-  await a.tick(2000);
-  const b = await copy({ draw: false });
-  assert.ok(a.v.holdsRecorder() && !b.v.holdsRecorder());
-  const flipped = clock;
-  fx.fixture.terms = [agentTerm("p4", "done", 1)];
-  clock = flipped + 300;
-  b.v.trackTick(b.cx);
-  clock = flipped + 600;
-  a.v.trackTick(a.cx);
-  assert.ok(a.v.rec.events.some((e) => e.a === "p4" && e.s === "done"), "recorded at the holder's next tick");
-}
-
-// track-fix R1 5: a copy that takes the recorder back records nothing into its old record while it
-// reads the files again.
-{
-  const fx = world();
-  fx.fixture.terms = [agentTerm("p5", "working", 0)];
-  const { v, cx, tick } = await copy({ draw: false });
-  await tick(2000);
-  assert.ok(v.holdsRecorder());
-  const LEASE = `${TOWER}/recorder.lease`;
-  // Another copy takes the lease (this one was asleep): the next renewal finds it lost.
-  fx.files[LEASE] = JSON.stringify({ id: "other", at: clock + 20000 });
-  await tick(20000);
-  assert.equal(v.holdsRecorder(), false, "lost");
-  // It is free again; the record's read is slow.
-  fx.files[LEASE] = "null";
-  let release;
-  fx.hold = { [`${TOWER}/timeline/events.json`]: new Promise((r) => (release = r)) };
-  const old = v.rec;
-  const n0 = old.events.length;
-  await tick(20000);
-  assert.equal(v.recKeeper.held(), true, "taken back");
-  fx.fixture.terms = [agentTerm("p5", "done", 1)];
-  clock += 1000;
-  v.trackTick(cx);
-  assert.equal(v.holdsRecorder(), false, "not ready while the record is read again");
-  assert.equal(old.events.length, n0, "nothing went into the old record");
-  release();
-  await tick(1000);
-  assert.ok(v.holdsRecorder() && v.rec !== old, "ready on the record just read");
-  fx.hold = null;
-}
-
 // track-fix R1 6: a copy that only corrects the shared map (an earlier time) writes a new version,
 // so readers that saw its last one convert the map again.
 {

@@ -5,7 +5,7 @@
 
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { hc, exec, run, terminals, agents, spaces, machines, theme, home, appHome, readTextFile, shared, setShared, layout, window, props } from "herdr";
+import { hc, exec, run, terminals, agents, spaces, machines, theme, home, appHome, readTextFile, shared, setShared, layout, window } from "herdr";
 import * as panel from "./panel.js";
 
 const MOD = "agent-tower-panel";
@@ -13,19 +13,12 @@ const MOD = "agent-tower-panel";
 const SELECTED = "agent-tower.selected";
 // The sidebar's clock for each terminal's last change: { [address]: { word, turn, at } }.
 const CHANGES = "agent-tower.changes";
-// A past stretch Timeline asked the card to show: { key, address, at, to, word, msg, screen, looked }.
-// Its screen, when kept, is screens.json[screen] under the tower folder's timeline/.
-const MOMENT = "agent-tower.moment";
-// Set by the recorder after each write of its files.
-const RECORDED = "agent-tower.recorded";
 // What the card had open per task (rows, unfolded texts, "+N more"), so a restart (an area's layout
 // switch) or coming back to a task finds it as left: { [key]: { open, expanded, more, moreRepos, at } }.
 const KEPT_VIEW = "agent-tower-panel.view";
 const KEEP_TASKS = 30;
 // One Hide text switch for the whole Tower: the list masks its titles and waits with it too.
 const HIDE = "agent-tower.hideText";
-// What stands at the left of a task, as the list draws it: "state" or "agents".
-const ROW_MARK = "agent-tower.rowMark";
 // Live workers listed before the rest fold into "+N more".
 const SHOW_WORKERS = 3;
 const SHOW_REPOS = 3;
@@ -42,8 +35,6 @@ const here = () => (window()?.platform === "macos" ? "this Mac" : "this computer
 const machineName = (m) => m ?? here();
 const mk = (m) => m ?? "";
 const lastLine = (s) => s?.trim().split("\n").pop()?.trim() ?? "";
-// The body's one separator: a dot with 4px each side, in dim.
-const capitalize = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 const dot = (t, color = t.dim) => div().flex_none().px(4).text_color(color).child("·");
 
 // GPUI may break a line before any punctuation that isn't glued to its word, "?" included, so a
@@ -60,16 +51,8 @@ function programIcon(p, size, color) {
 // still clock for a working task gone quiet.
 
 // The task's mark at the left of the header, the same as its row's (agent-tower marks.js rowMark):
-// its state, or under "agents" how many of its agents work right now on a working tile. A task that
-// needs you, or with none working, shows its state mark: the number is never red.
-function taskMark(t, d) {
-  const mark = d.status ?? null;
-  const n = shared(ROW_MARK) === "agents"
-    ? [d.lead, ...d.workers.map((w) => w.t)].filter((x) => x?.state === "live" && x.status === "working").length : 0;
-  if (!n || mark === "blocked") return h_flex().size(18).flex_none().items_center().justify_center().child(statusMark(t, mark));
-  return h_flex().size(18).flex_none().rounded(5).bg(t.working + "26").items_center().justify_center()
-    .text_size(10.5).font_bold().text_color(t.working).child(String(n));
-}
+// its state.
+const taskMark = (t, d) => h_flex().size(18).flex_none().items_center().justify_center().child(statusMark(t, d.status ?? null));
 
 function statusMark(t, status) {
   if (status === "stale") return chrome("clock").size(12).mx(1).flex_none().text_color(t.working);
@@ -144,14 +127,6 @@ export default class AgentTowerPanel extends View {
       this.config = await loadSettings();
       cx.notify();
     });
-    // tower-solo.json: the panel is not drawn while its column is closed, so this notices that.
-    if (props()?.solo) {
-      cx.timer.every(1000, () => {
-        if (!panel.nodeShown(layout(), "tower-detail")) this.soloSeen = null;
-      });
-    }
-    // tower-stack: Details stays open under the list, as small as what it holds. A mod in a hidden
-    // column doesn't run, so the card can't reopen itself: the list's Details menu does.
     // Ages, and whatever read is due; nothing while the panel is hidden or nothing is selected.
     cx.timer.every(30000, (cx) => {
       if (this.view.key && panel.blockShown(layout(), MOD)) cx.notify();
@@ -160,7 +135,7 @@ export default class AgentTowerPanel extends View {
 
   // The selected item as the panel shows it: null when nothing is selected.
   selected(terms = terminals(), listed = new Map(agents().map((a) => [a.address, a.status])), changes = shared(CHANGES) ?? shared("agent-tasks.changes") ?? {}) {
-    // Whatever any view selected, in any area: choosing what is selected is the list's and the views' job.
+    // Whatever the list selected, in any area: choosing what is selected is the list's job.
     return panel.detailOf(shared(SELECTED) ?? null, terms, listed, spaces(), changes);
   }
 
@@ -299,27 +274,6 @@ export default class AgentTowerPanel extends View {
     });
   }
 
-  // tower-stack: the Details column as tall as what it holds (header, body padding, footer, borders
-  // and the column's padding around it), between 120 px and 260 px: above that the card scrolls, so
-  // the list above keeps its Needs you group and the selected row in sight.
-  fit(contentHeight) {
-    if (!props()?.stack) return;
-    const px = Math.round(Math.max(120, Math.min(260, 42 + 24 + contentHeight + 32 + 2 + 16)));
-    if (Math.abs(px - (this.fitPx ?? 0)) < 4) return;
-    this.fitPx = px;
-    run("layout.resize", { id: "tower-detail", px });
-  }
-
-  // Opening one of Herdr's panel and our column closes the other.
-  solo() {
-    const root = layout();
-    const herdr = panel.nodeShown(root, "panel");
-    const ours = panel.nodeShown(root, "tower-detail");
-    const hide = panel.soloHide(herdr, ours, this.soloSeen);
-    if (hide) run("layout.hide", { id: hide });
-    this.soloSeen = ours && hide !== "tower-detail" ? { herdr: herdr && hide !== "panel" } : null;
-  }
-
   get hideText() {
     return shared(HIDE) === true;
   }
@@ -375,65 +329,6 @@ export default class AgentTowerPanel extends View {
         .tooltip("Close the panel")
         .on_click(() => run("layout.hide", { id: "tower-detail" }))
         .child(chrome("x").size(14)));
-  }
-
-  // The kept screen of a moment. screens.json can be large and a kept screen never changes: the
-  // parsed file is kept, and read again only for a screen it lacks once the recorder has written
-  // since (agent-tower.recorded).
-  screenOf(moment, cx) {
-    if (!moment?.screen || moment.to == null) return undefined;
-    const kept = this.screens?.map?.[moment.screen];
-    if (kept != null) return kept;
-    const stamp = shared(RECORDED) ?? null;
-    if (this.screens && this.screens.stamp === stamp) return null;
-    // A read of this stamp under way, for at most 30 s (one cut off never ends).
-    if (this.screensReading?.stamp === stamp && panel.held(this.screensReading.at, 30000)) return undefined;
-    const mine = (this.screensReading = { stamp, at: Date.now() });
-    cx.spawn(async (cx) => {
-      let map = {};
-      try {
-        map = JSON.parse((await readTextFile(`${towerDir()}/timeline/screens.json`)) ?? "{}") ?? {};
-      } catch {}
-      this.screens = { stamp, map };
-      if (this.screensReading === mine) this.screensReading = null;
-      cx.notify();
-    });
-    return undefined;
-  }
-
-  // "Then": the stretch clicked in Timeline, who it was, what it said or asked, when you looked, and
-  // the screen kept where it ended; "Back to now" clears it. A stretch still going shows no screen:
-  // the agent's own is live in the centre.
-  then(t, d, moment, terms, now, cx) {
-    const words = panel.thenWords(moment, now);
-    const who = terms.find((x) => x.address === moment.address) ?? { address: moment.address };
-    const subject = who.address === d.lead?.address ? ["lead", machineName(panel.machineOf(who.address))] : this.subject(t, d, who);
-    const screen = words.live ? undefined : this.screenOf(moment, cx);
-    const color = { Working: t.working, "Waiting on you": t.blocked, Done: t.done }[words.word] ?? t.muted;
-    // A wait still open is said by its own block below: no second copy of the question.
-    const open = words.live && d.needs.some((n) => n.t.address === moment.address);
-    const said = moment.msg && !this.hideText && !open ? panel.mask(moment.msg) : null;
-    return v_flex().id("tp-then").px(8).py(8).gap(4).flex_none().rounded(8).bg(t.raised)
-      .child(h_flex().h(20).items_center().text_size(11).text_color(t.dim)
-        .child(div().flex_none().child("Then"))
-        .child(div().flex_1())
-        .child(h_flex().id("tp-now").h(20).px(8).flex_none().items_center().rounded(6).cursor_pointer()
-          .bg(t.background).text_color(t.foreground).hover((st) => st.bg(t.hover))
-          .on_click(() => setShared(MOMENT, null))
-          .child("Back to now")))
-      .child(h_flex().min_w(0).items_center().text_size(12)
-        .when(Boolean(words.word), (el) => el.child(div().flex_none().text_size(13).font_medium().text_color(color).child(words.word)))
-        .children([words.span, ...subject].flatMap((w, i) => [...(i || words.word ? [dot(t)] : []), div().text_color(t.dim).child(w).when(i < 2, (el) => el.flex_none()).when(i === 2, (el) => el.min_w(0).truncate())])))
-      .when(Boolean(said), (el) => el.child(moment.word === "blocked"
-        ? wordWrap(said).text_size(12).line_height("18px").text_color(t.foreground)
-        : div().whitespace_normal().text_size(12).line_height("18px").text_color(t.muted).child(`Said: ${said}`)))
-      .when(Boolean(words.looked), (el) => el.child(div().text_size(11).text_color(t.dim).child(capitalize(words.looked))))
-      .when(!words.live, (el) => el.child(screen === undefined ? div().text_size(11).text_color(t.dim).child("Reading…")
-        : screen === null ? div().text_size(11).text_color(t.dim).child("No screen kept")
-          : this.hideText ? div().text_size(11).text_color(t.dim).child("Text hidden")
-            : div().id("tp-then-screen").mt(2).p(8).rounded(6).bg(t.background).overflow_x_scrollbar()
-              .font_family("JetBrains Mono").text_size(10.5).line_height("14px").text_color(t.muted).whitespace_nowrap()
-              .children(panel.screenTail(panel.mask(screen)).split("\n").map((line) => div().child(line || " ")))));
   }
 
   // Who a line is about: "lead" or the worker's name, then where it runs.
@@ -499,7 +394,7 @@ export default class AgentTowerPanel extends View {
     const k = w.t;
     const ended = w.status === "ended";
     const ago = w.at ? nowOf(panel.machineOf(k.address)) - w.at : null;
-    // Under 300 px (tower-stack) the name needs the room: the list's compact age.
+    // Under 300 px the name needs the room: the list's compact age.
     const age = ended ? (k.exit_code ? "failed" : "ended") : (this.width ?? 340) < 300 ? (ago != null ? panel.duration(ago) : "") : panel.sinceWords(w.status, ago);
     const q = quiet.get(k.address);
     const silent = !ended && w.status === "working" && q && q.written_ago_ms >= panel.QUIET_MS && !q.open_tool && !down.has(mk(panel.machineOf(k.address)));
@@ -664,7 +559,6 @@ export default class AgentTowerPanel extends View {
 
     // Another item: rows and texts fold; a cached read shows at once and is re-read if old.
     const shown = panel.blockShown(layout(), MOD);
-    if (props()?.solo) this.solo();
     if ((live?.key ?? null) !== this.view.key) {
       const kept = live ? (shared(KEPT_VIEW) ?? {})[live.key] : null;
       this.view = { key: live?.key ?? null, open: new Set(kept?.open ?? []), expanded: new Set(kept?.expanded ?? []), more: Boolean(kept?.more), moreRepos: Boolean(kept?.moreRepos) };
@@ -675,7 +569,7 @@ export default class AgentTowerPanel extends View {
 
     const root = v_flex().id("tower-panel").size_full().min_h(0).rounded(10).overflow_hidden().bg(t.background)
       .border_1().border_color(t.border).text_color(t.foreground).text_size(13)
-      // Narrower than 340px (tower-stack's sidebar): character budgets shrink with the width.
+      // Narrower than 340px: character budgets shrink with the width.
       .on_size_change((size, cx) => {
         if (Math.abs((this.width ?? 0) - size.width) < 1) return;
         this.width = size.width;
@@ -685,7 +579,6 @@ export default class AgentTowerPanel extends View {
     if (!live) {
       return root.child(this.header(t, d?.gone ? { title: panel.mask(d.title) } : null))
         .child(div().id("tp-content").px(14).pt(12).whitespace_normal().text_size(12).text_color(t.dim)
-          .on_size_change((size) => this.fit(size.height))
           .child(d?.gone ? "Ended" : ""));
     }
     d = { ...live, title: panel.mask(live.title) };
@@ -753,10 +646,6 @@ export default class AgentTowerPanel extends View {
     };
     const fade = (el) => el.opacity(leadDown ? FADED : 1).transition("opacity", 200);
 
-    // A moment Timeline asked for comes first; the rest of the card stays the present.
-    // Only while Timeline is the view: the moment belongs to it.
-    const moment = (shared("agent-tower.view")?.view ?? "list") === "timeline" ? shared(MOMENT) ?? null : null;
-    if (moment?.key === d.key && moment.address) place("card", this.then(t, d, moment, [...terms, ...ended.map((e) => e.t)], now, cx));
     if (d.needs.length) {
       place("needs", v_flex().gap(8).children(d.needs.map((n) => this.need(t, d, n, nowOf(panel.machineOf(n.t.address)), down.has(mk(panel.machineOf(n.t.address)))))));
     }
@@ -811,8 +700,7 @@ export default class AgentTowerPanel extends View {
     const task = { key: d.key };
     return root.child(withMenu(this.header(t, d), task))
       .child(withMenu(v_flex().id("tp-body").flex_1().min_h(0).px(6).pt(12).pb(12).overflow_y_scrollbar()
-        .child(v_flex().id("tp-content").flex_none().children(body)
-          .on_size_change((size) => this.fit(size.height))), task))
+        .child(v_flex().id("tp-content").flex_none().children(body)), task))
       .child(withMenu(this.footer(t, d, reads, down, now), task));
   }
 }

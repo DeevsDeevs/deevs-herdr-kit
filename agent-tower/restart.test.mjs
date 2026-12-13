@@ -375,9 +375,9 @@ assert.equal(asLead(cleared), null);
 // Codex 0.166 (first message in a UserMessage item) and pi: offered in the plain case; after /new with
 // a message that names the task, nothing either way.
 const day = (s) => { const d = new Date(Date.now() - s * 1000); return `${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, "0")}/${String(d.getDate()).padStart(2, "0")}`; };
-const inCodex = (dir, id, began, written, text) => jsonl(join(home, ".codex/sessions", day(began), `rollout-${id}.jsonl`), [
+const inCodex = (dir, id, began, written, text, instructions = "# AGENTS.md instructions") => jsonl(join(home, ".codex/sessions", day(began), `rollout-${id}.jsonl`), [
   { type: "session_meta", timestamp: at(began), payload: { id, cwd: dir } },
-  { type: "response_item", timestamp: at(began - 1), payload: { type: "message", role: "user", content: [{ type: "input_text", text: "# AGENTS.md instructions" }] } },
+  { type: "response_item", timestamp: at(began - 1), payload: { type: "message", role: "user", content: [{ type: "input_text", text: instructions }] } },
   { type: "event_msg", timestamp: at(began - 1), payload: { type: "item_completed", item: { type: "UserMessage", content: [{ type: "text", text }] } } }], written);
 const piIn = (dir, id, began, written, text) => jsonl(join(home, ".pi/agent/sessions", `--${dir.replace(/^\//, "").replaceAll("/", "-")}--`, `${id}.jsonl`),
   [{ type: "session", id, timestamp: at(began), cwd: dir }, { type: "message", id: "1", timestamp: at(began - 1), message: { role: "user", content: [{ type: "text", text }] } }], written);
@@ -387,13 +387,17 @@ assert.equal(askIn(codexRoom, "codex", ["codex", "--no-daemon", said], { named: 
 inCodex(codexRoom, "x-new", 1790, 65, "You are still the lead of task barn: read the chain and go on.");
 assert.equal(askIn(codexRoom, "codex", ["codex", said], { named: "x-new" }), null, "Codex after /new");
 assert.equal(askIn(codexRoom, "codex", ["codex", said], { named: "x-lead" }), null);
+// Codex writes its instructions first: a first message past 64 KB of them is still read.
+const longRoom = room();
+inCodex(longRoom, "x-long", 3590, 300, said, `# AGENTS.md instructions\n${"x".repeat(150000)}`);
+assert.equal(askIn(longRoom, "codex", ["codex", said], { named: "x-long" })?.session, "x-long", "a first message past 150 KB of instructions");
 const piRoom = room();
 piIn(piRoom, "p-lead", 3590, 300, said);
 assert.equal(askIn(piRoom, "pi", ["pi", said], { named: "p-lead" })?.session, "p-lead");
 piIn(piRoom, "p-new", 1790, 65, "Give me a summary of task progress so far.");
 assert.equal(askIn(piRoom, "pi", ["pi", said], { named: "p-new" }), null, "pi after /new");
 assert.equal(askIn(piRoom, "pi", ["pi", said]), null);
-// agy: the exact match Timeline uses for an ended agy, not one it has left; its line must name it.
+// agy: the exact match of an ended agy's whole first message, not one it has left; its line must name it.
 // Its conversation's folder is born when written here, so this lead started 5 s ago and quit 1 s ago.
 const barn = room();
 const agyHome = join(home, ".gemini/antigravity-cli");

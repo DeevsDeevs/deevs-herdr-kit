@@ -117,12 +117,6 @@ assert.equal(panel.blockShown(tower(false), "agent-tower-panel"), true);
 assert.equal(panel.blockShown(tower(true), "agent-tower-panel"), false);
 assert.equal(panel.blockShown({ type: "stack", active: "files", children: [{ id: "files" }, { id: "p", content: { mod: "agent-tower-panel" } }] }, "agent-tower-panel"), false);
 
-// tower-solo: whichever opened last stays.
-assert.equal(panel.nodeShown(tower(false), "tower-detail"), true);
-assert.equal(panel.soloHide(true, true, { herdr: false }), "tower-detail", "Files opened while Details was open");
-assert.equal(panel.soloHide(true, true, null), "panel", "Details opened while Files was open");
-assert.equal(panel.soloHide(true, true, { herdr: true }), "panel");
-assert.equal(panel.soloHide(false, true, null), null);
 
 assert.equal(panel.duration(30000), "<1m");
 assert.equal(panel.duration(3 * 86400000), "3d");
@@ -271,7 +265,6 @@ const dir = mkdtempSync(join(tmpdir(), "tower-read-"));
 const at = (s) => new Date(Date.now() - s * 1000).toISOString();
 // Seconds between a made-up time and read.py's now, to 10 s: the time passing between writing the
 // file and reading it (Python starts slowly on a Mac) must not move an exact check.
-const ago10 = (now, x) => (x == null ? null : Math.round((now - x) / 10) * 10);
 const lines = [
   { type: "user", timestamp: at(900), message: { role: "user", content: '<hc from="t2 x1-build">Built it. Result in /tmp/r.md</hc>' } },
   { type: "assistant", timestamp: at(600), message: { id: "m1", role: "assistant", content: [{ type: "text", text: "First part." }] } },
@@ -449,152 +442,22 @@ print(json.dumps([[r.agent(c, True) for c in cases], sorted(p.split("/brain/")[1
   rmSync(me, { recursive: true, force: true });
 }
 
-// read.py turns (Timeline's backfill): start, end, how each turn ended, its question-tool waits.
-const tl = [
-  { type: "user", timestamp: at(3600), message: { role: "user", content: "plan the release" } },
-  { type: "assistant", timestamp: at(3500), message: { id: "a", role: "assistant", content: [{ type: "text", text: "Planned.\n\nShip on Friday?" }] } },
-  { type: "user", timestamp: at(3000), message: { role: "user", content: "yes, and check the notes" } },
-  { type: "assistant", timestamp: at(2900), message: { id: "b", role: "assistant", content: [{ type: "tool_use", id: "q1", name: "AskUserQuestion" }, { type: "tool_use", id: "r1", name: "Read" }] } },
-  { type: "user", timestamp: at(2890), message: { role: "user", content: [{ type: "tool_result", tool_use_id: "r1" }] } },
-  { type: "user", timestamp: at(2500), message: { role: "user", content: [{ type: "tool_result", tool_use_id: "q1" }] } },
-  { type: "assistant", timestamp: at(2400), message: { id: "c", role: "assistant", content: [{ type: "text", text: "Done?" }, { type: "tool_use", id: "x", name: "Bash" }] } },
-  { type: "user", timestamp: at(2390), message: { role: "user", content: [{ type: "tool_result", tool_use_id: "x" }] } },
-  { type: "user", timestamp: at(600), message: { role: "user", content: "next" } },
-  { type: "assistant", timestamp: at(500), message: { id: "d", role: "assistant", content: [{ type: "tool_use", id: "q2", name: "AskUserQuestion" }] } },
-];
-writeFileSync(join(dir, "turns.jsonl"), tl.map((l) => JSON.stringify(l)).join("\n") + "\n");
-const tAnswer = JSON.parse(execFileSync("python3", ["-c", script, JSON.stringify({ turns: { terminals: [{ key: "t9", argv: ["claude", "--session", join(dir, "turns.jsonl")] }] } })], { encoding: "utf8" }));
-const T = tAnswer.turns.terminals.t9;
-const rel = (x) => ago10(tAnswer.now, x);
-assert.equal(T.program, "claude");
-assert.ok(Math.abs(rel(T.covers) - 3600) < 5, "covers: the earliest time read");
-assert.deepEqual(T.turns.map((t) => [rel(t.start), rel(t.end), t.ended, t.question ?? null, t.asks.map(([f, to]) => [rel(f), rel(to)])]), [
-  [3600, 3500, "question", "Ship on Friday?", []],
-  [3000, 2390, "answer", null, [[2900, 2500]]],
-  [600, 500, "ask-tool", null, [[500, null]]],
-], "a question only when the last words end on ? with no tool call after; each wait matched to its own answer");
-// Unchanged since the caller's copy: no turns again.
-const again = JSON.parse(execFileSync("python3", ["-c", script, JSON.stringify({ turns: { terminals: [{ key: "t9", argv: ["claude", "--session", join(dir, "turns.jsonl")] }], have: { [T.path]: [T.mtime, T.size] } } })], { encoding: "utf8" }));
-assert.deepEqual([again.turns.terminals.t9.same, again.turns.terminals.t9.turns], [true, undefined]);
-// Codex: task_started and user_message are one turn; request_user_input is a question tool.
-const cx = [
-  { timestamp: at(900), type: "event_msg", payload: { type: "task_started" } },
-  { timestamp: at(899), type: "event_msg", payload: { type: "user_message", message: "fix it" } },
-  { timestamp: at(800), type: "response_item", payload: { type: "function_call", name: "request_user_input", call_id: "c1" } },
-  { timestamp: at(700), type: "response_item", payload: { type: "function_call_output", call_id: "c1" } },
-  { timestamp: at(650), type: "response_item", payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: "Fixed." }] } },
-];
-execFileSync("mkdir", ["-p", join(dir, ".codex")]);
-writeFileSync(join(dir, ".codex", "rollout.jsonl"), cx.map((l) => JSON.stringify(l)).join("\n") + "\n");
-const cAnswer = JSON.parse(execFileSync("python3", ["-c", script, JSON.stringify({ turns: { terminals: [{ key: "c", argv: ["codex", "--session", join(dir, ".codex", "rollout.jsonl")] }] } })], { encoding: "utf8" }));
-assert.deepEqual(cAnswer.turns.terminals.c.turns.map((t) => [ago10(cAnswer.now, t.start), t.ended, t.asks.length]), [[900, "answer", 1]]);
-
-// Read back only as far as since_s: a 10-hour transcript of about 6 MB, asked for its last hour,
-// is read in 1 MB blocks to just past the hour, not whole; asked for a day, whole.
-const long = [];
-for (let k = 36000; k > 0; k -= 6) long.push(JSON.stringify(k % 600 === 0
-  ? { type: "user", timestamp: at(k), message: { role: "user", content: `step ${k}` } }
-  : { type: "assistant", timestamp: at(k), message: { id: `m${k}`, role: "assistant", content: [{ type: "text", text: "x".repeat(80) }] } }));
-const longWritten = Date.now() / 1000;
-writeFileSync(join(dir, "long.jsonl"), long.join("\n") + "\n");
-const span = (since) => JSON.parse(execFileSync("python3", ["-c", script, JSON.stringify({ turns: { terminals: [{ key: "l", argv: ["claude", "--session", join(dir, "long.jsonl")] }], since_s: since } })], { encoding: "utf8" })).turns.terminals.l;
-const hour = span(3600);
-assert.ok(hour.covers <= Date.now() / 1000 - 3600 && hour.read < hour.size && !hour.capped, `an hour: ${hour.read} of ${hour.size}`);
-assert.ok(hour.turns.every((t) => t.end >= Date.now() / 1000 - 3600 - 5) && hour.turns.length >= 5);
-const day = span(86400);
-assert.equal(day.read, day.size, "a day reaches the start: read whole");
-assert.ok(Math.abs(longWritten - day.covers - 36000) < 10, "covers: the file's first record");
-
-// Timeline's long past, on a made-up home: transcripts of agents in /home/me/work/ledger.
-const me = join(dir, "me");
-const cwd = "/home/me/work/ledger";
-const jsonl = (path, lines) => {
-  execFileSync("mkdir", ["-p", join(path, "..")]);
-  writeFileSync(path, lines.map((l) => JSON.stringify(l)).join("\n") + "\n");
-};
-const claudeSay = (start, end, said, extra = {}) => [
-  { type: "user", timestamp: at(start), cwd, sessionId: extra.sid, message: { role: "user", content: said } },
-  { type: "assistant", timestamp: at(end), cwd, message: { id: `m${start}`, role: "assistant", content: [{ type: "text", text: "Done." }] } },
-];
-const ledger = join(me, ".claude/projects/-home-me-work-ledger");
-const briefA = "Export the ledger to CSV. You are a worker on task k7-ledger; use the tower skill if you have it.";
-const briefB = "Check the totals. You are a worker on task k7-ledger; use the tower skill if you have it.";
-jsonl(join(ledger, "aaaa.jsonl"), claudeSay(7200, 3700, briefA, { sid: "aaaa" }));
-jsonl(join(ledger, "bbbb.jsonl"), claudeSay(7190, 7000, briefB, { sid: "bbbb" }));
-jsonl(join(ledger, "cccc.jsonl"), claudeSay(3000, 2000, "what is on my calendar?", { sid: "cccc" }));
-// Codex writes its instructions first: the brief sits past 64 KB.
-const local = (s) => { const d = new Date(Date.now() - s * 1000); return `${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, "0")}/${String(d.getDate()).padStart(2, "0")}`; };
-const codexDay = local(5000);
-const codexRun = (start, end, folder, said) => [
-  { timestamp: at(start), type: "session_meta", payload: { id: `cx-${start}`, cwd: folder } },
-  { timestamp: at(start), type: "response_item", payload: { type: "message", role: "user", content: [{ type: "input_text", text: "x".repeat(150000) }] } },
-  { timestamp: at(start - 1), type: "event_msg", payload: { type: "user_message", message: said } },
-  { timestamp: at(end), type: "response_item", payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: "Checked." }] } },
-];
-jsonl(join(me, ".codex/sessions", codexDay, "rollout-a.jsonl"), codexRun(5000, 4000, cwd, "Review the export. You are a worker on task k7-ledger; use the tower skill if you have it."));
-jsonl(join(me, ".codex/sessions", codexDay, "rollout-b.jsonl"), codexRun(5001, 4100, "/home/me/elsewhere", "Plan the trip. You are a worker on task q2-trip;"));
-jsonl(join(me, ".pi/agent/sessions/--home-me-work-ledger--/2026_pi.jsonl"), [
-  { type: "session", id: "pi-1", timestamp: at(900), cwd },
-  { type: "message", id: "u", timestamp: at(900), message: { role: "user", content: [{ type: "text", text: "<hc from=\"t3 lead\">Sum the rows. You are a worker on task k7-ledger.</hc>" }] } },
-  { type: "message", id: "a", timestamp: at(800), message: { role: "assistant", content: [{ type: "text", text: "Summed." }] } },
-]);
-// The lead's run line, its brief in a variable on the line before.
-jsonl(join(me, ".claude/projects/-home-me-work/lead.jsonl"), [
-  { type: "user", timestamp: at(7300), cwd: "/home/me/work", message: { role: "user", content: "rewrite the ledger export" } },
-  { type: "assistant", timestamp: at(7210), cwd: "/home/me/work", message: { id: "l1", role: "assistant", content: [{ type: "tool_use", id: "b1", name: "Bash", input: {
-    command: `B="${briefA}"\nhc run --bg --outlive-parent --label task.id=k7-ledger --label task.role=worker --name k7-ledger-export --cwd ~/work/ledger claude "$B"` } }] } },
-]);
-// A worker the tower skill's spawn started: its brief gets spawn's ending; the lead's spawn line has
-// the brief only, and the lead's first message names the task.
-const briefD = "Count the ledger rows.\n\nWhen done or blocked, report with: node ~/.agents/skills/tower/tower.mjs report \"<one plain sentence> <result file path>\", then finish your turn. You are a worker on task k7-ledger; use the tower skill.";
-jsonl(join(ledger, "dddd.jsonl"), claudeSay(6000, 5500, briefD, { sid: "dddd" }));
-jsonl(join(me, ".claude/projects/-home-me-work/lead2.jsonl"), [
-  { type: "user", timestamp: at(6100), cwd: "/home/me/work", message: { role: "user", content: "You lead task k7-ledger with the tower skill.\nTask: count the rows" } },
-  { type: "assistant", timestamp: at(6050), cwd: "/home/me/work", message: { id: "l2", role: "assistant", content: [{ type: "tool_use", id: "b2", name: "Bash", input: {
-    command: 'node ~/.agents/skills/tower/tower.mjs spawn rows --cwd /home/me/work/ledger "Count the ledger rows."' } }] } },
-]);
-const readAs = (req) => JSON.parse(execFileSync("python3", ["-c", script, JSON.stringify(req)], { encoding: "utf8", env: { ...process.env, HOME: me } }));
-
 // read.py: launch_gone says whether the lead's launch folder is there on that machine.
-assert.equal(readAs({ launch: me }).launch_gone, false);
-assert.equal(readAs({ launch: join(me, "moved-away") }).launch_gone, true);
-assert.equal("launch_gone" in readAs({}), false, "not asked: not said");
-// (e) An ended agent has no pid: its transcript is found by program, folder and [created, finished].
-const ended = (program, created_s, finished_s, argv = [program], folder = cwd) => readAs({ turns: { since_s: 86400, terminals: [{ key: "x", pid: null, argv, cwd: folder, created_s, finished_s }] } }).turns.terminals.x;
-assert.equal(ended("claude", 7205, 3690, ["claude", briefA])?.path, join(ledger, "aaaa.jsonl"), "two fit the window: the brief on the argv tells them apart");
-assert.equal(ended("claude", 7205, 3690), null, "two fit and both started at once: none rather than a guess");
-assert.equal(ended("claude", 7195, 6990)?.path, join(ledger, "bbbb.jsonl"), "only one fits a short window");
-assert.equal(ended("claude", 3005, 1990)?.turns.length, 1, "the ended agent's turns, as for a live one");
-assert.equal(ended("codex", 5010, 3990)?.path, join(me, ".codex/sessions", codexDay, "rollout-a.jsonl"), "Codex: the created day, session_meta's cwd");
-// The tower skill's spawn runs workers through env K=V: the agent behind it counts.
-assert.equal(ended("claude", 7205, 3690, ["env", "TOWER_AGENT=claude --model opus", "claude", "--model", "opus", briefA])?.path, join(ledger, "aaaa.jsonl"), "env, then claude");
-assert.equal(ended("claude", 7205, 3690, ["env", "TOWER_WORKER=/made/up/bin/worker-claude", "/made/up/bin/worker-claude", briefA]), null, "env, then a worker script: as the script alone");
-assert.equal(ended("codex", 5010, 3990, ["env", "TOWER_AGENT=codex --no-daemon", "codex", "--no-daemon", "Review the export."])?.path, join(me, ".codex/sessions", codexDay, "rollout-a.jsonl"), "env, then codex");
-assert.equal(ended("codex", 5010, 3990, ["codex"], "/home/me/nowhere"), null);
-assert.equal(ended("pi", 905, 790)?.program, "pi");
-assert.equal(ended("pi", 600, 100), null, "started before created: not this agent");
+{
+  const me = join(dir, "me");
+  execFileSync("mkdir", ["-p", me]);
+  const readAs = (req) => JSON.parse(execFileSync("python3", ["-c", script, JSON.stringify(req)], { encoding: "utf8", env: { ...process.env, HOME: me } }));
+  assert.equal(readAs({ launch: me }).launch_gone, false);
+  assert.equal(readAs({ launch: join(me, "moved-away") }).launch_gone, true);
+  assert.equal("launch_gone" in readAs({}), false, "not asked: not said");
+}
 
-// (f) Agents hc has forgotten: transcripts whose first message names the task.
-const found = readAs({ tasks: { ids: ["k7-ledger"], since_s: 86400 } });
-const rows = found.tasks.map((t) => [t.task, t.program, t.cwd, t.session, t.name ?? null, ago10(found.now, t.first), ago10(found.now, t.last), t.turns.length]);
-assert.deepEqual(rows, [
-  ["k7-ledger", "claude", cwd, "aaaa", "k7-ledger-export", 7200, 3700, 1],
-  ["k7-ledger", "claude", cwd, "bbbb", null, 7190, 7000, 1],
-  ["k7-ledger", "claude", cwd, "dddd", "k7-ledger-rows", 6000, 5500, 1],
-  ["k7-ledger", "codex", cwd, "cx-5000", null, 5000, 4000, 1],
-  ["k7-ledger", "pi", cwd, "pi-1", null, 900, 800, 1],
-], "workers of the task only, oldest first; a name where a lead's run or spawn line on this machine gives one");
-assert.deepEqual(readAs({ tasks: { ids: ["q2-trip"] } }).tasks.map((t) => t.session), ["cx-5001"]);
-const unchanged = readAs({ tasks: { ids: ["k7-ledger"], since_s: 86400, have: { [found.tasks[0].path]: [found.tasks[0].mtime, found.tasks[0].size] } } });
-assert.deepEqual([unchanged.tasks[0].same, unchanged.tasks[0].turns], [true, undefined]);
-
-// Ended and forgotten Antigravity (agy) agents. Ended: only a run line that runs agy; the one
-// conversation whose whole first message is the run line's, begun while the terminal ran and within
-// 120 s of its creation, last written by its end, put in no other folder by history.jsonl, with no twin
-// anywhere since the creation and no other terminal of the request on it. Only conversations whose
-// folder was made in that start window are opened; with that time unknown, many candidates give
-// nothing. By task or folder: only conversations history.jsonl puts in one folder. An odd agy record
-// never breaks the reply.
+// An ended Antigravity (agy) agent's conversation (read.py agy_ended, for Restart lead): only a run
+// line that runs agy; the one conversation whose whole first message is the run line's, begun while
+// the terminal ran and within 120 s of its creation, last written by its end, put in no other folder
+// by history.jsonl, with no twin anywhere since the creation. Only conversations whose folder was
+// made in that start window are opened; with that time unknown, many candidates give nothing. An odd
+// agy record never breaks the reply.
 {
   const home = mkdtempSync(join(tmpdir(), "tower-agy-past-"));
   const agyHome = join(home, ".gemini/antigravity-cli");
@@ -656,88 +519,65 @@ assert.deepEqual([unchanged.tasks[0].same, unchanged.tasks[0].turns], [true, und
     { type: "assistant", timestamp: at(400), cwd: "/made/up/barn", message: { id: "c", role: "assistant", content: [{ type: "text", text: "Cows counted." }] } },
   ].map((l) => JSON.stringify(l)).join("\n") + "\n");
   // born: when each conversation's folder was made, {id: seconds ago}; left out, the file system can't say.
-  const ask = (req, born = {}, live = {}) => JSON.parse(execFileSync("python3", ["-c", `
+  // endedAgy: [the conversation agy_ended matched, or null; the conversations it opened].
+  const endedAgy = (argv, created_s, finished_s, cwd = "/made/up/barn", born = {}) => JSON.parse(execFileSync("python3", ["-c", `
 import importlib.util, json, sys
-req, born, live = json.loads(sys.argv[1]), json.loads(sys.argv[2]), json.loads(sys.argv[3])
-if live:
-    held = lambda pid, argv, cwd: r.agy_transcript(live[str(pid)])
+req, born = json.loads(sys.argv[1]), json.loads(sys.argv[2])
 sys.argv = ["read.py", "{}"]
 spec = importlib.util.spec_from_file_location("read", ${JSON.stringify(new URL("./mods/agent-tower-panel/read.py", import.meta.url).pathname)})
 r = importlib.util.module_from_spec(spec); spec.loader.exec_module(r)
 r.agy_born = lambda dirs: {d: r.NOW - born[d.split("/brain/")[1]] for d in dirs if d.split("/brain/")[1] in born}
-if live:
-    r.find_transcript = held
 opened, opening = [], r.opening
 r.opening = lambda path, size: (opened.append(r.agy_cid(path)) if "/brain/" in path else None, opening(path, size))[1]
-out = r.tasks_request(req["tasks"]) if "tasks" in req else r.turns_request(req["turns"])
+out = r.quiet(r.agy_ended, req["argv"], req["cwd"], r.NOW - req["created_s"], r.NOW - req["finished_s"])
 print(json.dumps([out, sorted(set(opened) | {r.agy_cid(p) for p in r.AGY_FIRST})]))
-`, JSON.stringify(req), JSON.stringify(born), JSON.stringify(live)], { encoding: "utf8", env: { ...process.env, HOME: home } }));
+`, JSON.stringify({ argv, cwd, created_s, finished_s }), JSON.stringify(born)], { encoding: "utf8", env: { ...process.env, HOME: home } }));
   const worker = (brief, agent = "agy") => [join(bin, `worker-${agent}`), brief];
   const lead = (task) => ["zsh", "-lic", '"$@"; exec "$0" -li', "zsh", "env", "TOWER_TASK=k9", `TOWER_WORKER=${join(bin, "worker-agy")}`, "/made/up/bin/agy", "--settings", '{"trustedWorkspaces":["/made/up/barn"]}', "-i", task];
-  const spec = (key, argv, created_s, finished_s, cwd = "/made/up/barn") => ({ key, pid: null, argv, cwd, created_s, finished_s });
-  const endedAgy = (argv, created_s, finished_s, cwd, born) => ask({ turns: { since_s: 7 * 86400, terminals: [spec("x", argv, created_s, finished_s, cwd)] } }, born);
-  const cid = (e) => e?.path.split("/brain/")[1].split("/")[0] ?? null;
+  const cid = (path) => path?.split("/brain/")[1].split("/")[0] ?? null;
   const [owl, owlOpened] = endedAgy(worker(owls), 5005, 3990, undefined, born);
-  assert.deepEqual([owl.terminals.x?.program, owl.terminals.x?.turns.map((t) => [ago10(Date.now() / 1000, t.start), ago10(Date.now() / 1000, t.end), t.ended])], ["agy", [[5000, 4000, "answer"]]],
-    "an ended agy worker: its conversation's turns");
+  assert.equal(cid(owl), "owls-1", "an ended agy worker: its conversation");
   assert.deepEqual(owlOpened, ["owls-1"], "only conversations made in its start window are opened");
-  assert.equal(cid(endedAgy(worker(owls, "gem"), 5005, 3990)[0].terminals.x), "owls-1", "a worker script under another id whose exec line runs agy");
-  const spawned = ["env", "TOWER_AGENT=agy", "sh", "-c", "d=$(pwd -P); exec 'agy' --settings \"{}\" '-i' \"$@\"", "sh", owls];
-  assert.equal(cid(endedAgy(spawned, 5005, 3990)[0].terminals.x), "owls-1", "spawn --agent agy: env, then the sh -c that trusts its folder");
-  assert.equal(cid(endedAgy(lead("Lead the made-up barn survey."), 3002, 1995)[0].terminals.x), "lead-2",
+  assert.equal(cid(endedAgy(worker(owls, "gem"), 5005, 3990)[0]), "owls-1", "a worker script under another id whose exec line runs agy");
+  assert.equal(cid(endedAgy(lead("Lead the made-up barn survey."), 3002, 1995)[0]), "lead-2",
     "an ended lead: the word after -i in Herdr's wrapper, --settings before it");
   assert.deepEqual([
-    endedAgy(worker(owls), 4990, 3990)[0].terminals.x,
-    endedAgy(worker(owls), 5300, 3990)[0].terminals.x,
-    endedAgy(worker("Count the owls"), 5005, 3990)[0].terminals.x,
-    endedAgy(worker("Same made-up words."), 1505, 1190)[0].terminals.x,
-    endedAgy(worker("Sweep the made-up loft."), 905, 790)[0].terminals.x,
-    endedAgy(["codex", owls], 5005, 3990)[0].terminals.x,
+    endedAgy(worker(owls), 4990, 3990)[0],
+    endedAgy(worker(owls), 5300, 3990)[0],
+    endedAgy(worker("Count the owls"), 5005, 3990)[0],
+    endedAgy(worker("Same made-up words."), 1505, 1190)[0],
+    endedAgy(worker("Sweep the made-up loft."), 905, 790)[0],
+    endedAgy(["codex", owls], 5005, 3990)[0],
   ], [null, null, null, null, null, null],
   "never: begun before the terminal, begun long after it, part of the message, two that fit, history puts it in another folder, another program");
-  assert.equal(endedAgy(worker("Sweep the made-up loft."), 905, 790, "/made/up/elsewhere")[0].terminals.x?.program, "agy", "its own folder: found");
+  assert.equal(endedAgy(worker("Sweep the made-up loft."), 905, 790, "/made/up/elsewhere")[0] !== null, true, "its own folder: found");
   // Round 1: each of these showed another terminal's conversation, or broke the reply.
   assert.deepEqual([
-    endedAgy(worker(owls, "claude"), 5005, 3990)[0].terminals.x,
-    endedAgy(["/made/up/bin/worker-agy", owls], 5005, 3990)[0].terminals.x,
-    endedAgy(worker("Feed the made-up hens."), 6002, 5890)[0].terminals.x,
-    endedAgy(worker("Sort the made-up shelf."), 7000, 6990)[0].terminals.x,
-    endedAgy(worker("Stack the made-up hay."), 6105, 5990, "/made/up/barn")[0].terminals.x,
-    endedAgy(["/made/up/bin/agy", "-i", " ' "], 6505, 6390)[0].terminals.x,
+    endedAgy(worker(owls, "claude"), 5005, 3990)[0],
+    endedAgy(["/made/up/bin/worker-agy", owls], 5005, 3990)[0],
+    endedAgy(worker("Feed the made-up hens."), 6002, 5890)[0],
+    endedAgy(worker("Sort the made-up shelf."), 7000, 6990)[0],
+    endedAgy(worker("Stack the made-up hay."), 6105, 5990, "/made/up/barn")[0],
+    endedAgy(["/made/up/bin/agy", "-i", " ' "], 6505, 6390)[0],
   ], [null, null, null, null, null, null],
   "never: a Claude worker's script, a script not on this machine, a twin last written after the terminal ended, a conversation begun after it ended, history in two other folders, a message empty after spacing and quotes");
-  const both = ask({ turns: { since_s: 7 * 86400, terminals: [spec("a", worker("Sort the made-up shelf."), 6952, 6940), spec("b", worker("Sort the made-up shelf."), 6951, 6840)] } })[0];
-  assert.deepEqual([both.terminals.a, both.terminals.b], [null, null], "one conversation that fits two terminals of the request: neither's");
-  // Round 2. Timeline says another terminal began with the same message beside it: nothing.
-  assert.equal(ask({ turns: { since_s: 7 * 86400, terminals: [{ ...spec("x", worker(owls), 5005, 3990), twin: true }] } })[0].terminals.x, null, "a twin Timeline knows of: nothing");
-  // A live agy holding a conversation an ended terminal also matched keeps it; the ended one gets nothing.
-  const held = ask({ turns: { since_s: 7 * 86400, terminals: [{ key: "live", pid: 4242, argv: ["agy", "-i", "Lead the made-up barn survey."], cwd: "/made/up/barn" },
-    spec("gone", lead("Lead the made-up barn survey."), 3002, 1995)] } }, {}, { 4242: "lead-2" })[0];
-  assert.deepEqual([cid(held.terminals.live), held.terminals.gone], ["lead-2", null], "a live holder keeps its conversation, the ended claimant loses");
-  // An odd line and a tool name that is not a string inside a matched transcript: its turns, the reply whole.
+  // An odd line and a tool name that is not a string inside a matched transcript: still found.
   const geese = join(agyHome, "brain", "geese-16", ".system_generated/logs");
   execFileSync("mkdir", ["-p", geese]);
   writeFileSync(join(geese, "transcript.jsonl"), [step(0, "USER_INPUT", 4800, { content: asked("Count the made-up geese.") }), [1, "odd"], "odd",
     step(1, "PLANNER_RESPONSE", 4790, { content: "", tool_calls: [{ name: { odd: 1 }, args: {} }, "odd"] }), step(2, "PLANNER_RESPONSE", 4700, { content: "Geese counted." })].map((l) => JSON.stringify(l)).join("\n") + "\n");
   utimesSync(join(geese, "transcript.jsonl"), new Date(Date.now() - 4700000), new Date(Date.now() - 4700000));
-  assert.deepEqual(endedAgy(worker("Count the made-up geese."), 4805, 4690)[0].terminals.x?.turns.map((t) => t.ended), ["answer"], "odd records inside: still its turns");
+  assert.equal(cid(endedAgy(worker("Count the made-up geese."), 4805, 4690)[0]), "geese-16", "odd records inside: still found");
   // A lead that lived 30 days: only conversations made in its start window are opened.
   const [lived, livedOpened] = endedAgy(lead("Lead the made-up barn survey."), 3002, 0, undefined, born);
-  assert.deepEqual([cid(lived.terminals.x), livedOpened], ["lead-2", ["lead-2"]], "a long-lived lead: one opened");
+  assert.deepEqual([cid(lived), livedOpened], ["lead-2", ["lead-2"]], "a long-lived lead: one opened");
   // Without that time: an ordinary short worker among the conversations written since it ended is found.
   for (let i = 0; i < 40; i++) talk(`more-${i}`, 2900 - i, 100, `Made-up job ${i}.`);
-  assert.equal(cid(endedAgy(worker(owls), 5005, 3990)[0].terminals.x), "owls-1", "birth times unknown, 40 written since it ended: found");
+  assert.equal(cid(endedAgy(worker(owls), 5005, 3990)[0]), "owls-1", "birth times unknown, 40 written since it ended: found");
   // Past AGY_OPEN_MAX (256) such candidates nothing is opened and nothing shown.
   for (let i = 40; i < 260; i++) talk(`more-${i}`, 2900 - i, 100, `Made-up job ${i}.`);
   const [many, manyOpened] = endedAgy(lead("Lead the made-up barn survey."), 3002, 0);
-  assert.deepEqual([many.terminals.x, manyOpened], [null, []], "too many candidates of unknown age: none");
-  // By task: only a conversation history.jsonl puts in one folder; the others are never opened.
-  const [byTask, taskOpened] = ask({ tasks: { ids: ["k9-barn"], since_s: 86400 } });
-  assert.deepEqual(byTask.map((t) => [t.task, t.program, t.cwd, t.session, t.turns.length]), [["k9-barn", "agy", "/made/up/barn", "bats-6", 1], ["k9-barn", "claude", "/made/up/barn", "c1", 1]],
-    "by task: a conversation typed into in one folder; not one with no typed row (owls-1, rats-8) nor one typed into in two (mice-7); odd rows skipped, the Claude worker kept");
-  assert.ok(!taskOpened.includes("owls-1") && !taskOpened.includes("rats-8"), `conversations without a folder are not opened: ${taskOpened}`);
-  const [inFolder] = ask({ turns: { since_s: 86400, terminals: [], folders: ["/made/up/barn"] } });
-  assert.deepEqual(inFolder.folders["/made/up/barn"].map((e) => e.path.split("/brain/")[1]?.split("/")[0] ?? "claude"), ["bats-6", "claude"], "by folder: the same rule");
+  assert.deepEqual([many, manyOpened], [null, []], "too many candidates of unknown age: none");
   // The real birth time of a conversation's folder (made just now), through the file system.
   talk("fresh-15", 1, 0, "Made-up fresh words.");
   const real = JSON.parse(execFileSync("python3", ["-c", `
@@ -771,14 +611,5 @@ if (existsSync(chainCli)) {
   execFileSync("node", [chainCli, "save", "other", "--title", "Another task", "--next", "x"], { cwd: repoDir, input: "o\n" });
   assert.equal(linked().title, "Overnight progress, PR #12");
 }
-
-// A past moment from Timeline: its words; a stretch still going is live (no kept screen shown).
-const from = new Date(2026, 10, 15, 5, 36).getTime();
-assert.deepEqual(panel.thenWords({ word: "working", at: from, to: from + 170 * M, looked: null }, NOW),
-  { word: "Working", span: "05:36–08:26 · 2h", looked: null, live: false });
-assert.deepEqual(panel.thenWords({ word: "blocked", at: from, to: null, looked: 19 * M }, from + 30 * M),
-  { word: "Waiting on you", span: "since 05:36 · 30m", looked: "you looked after 19m", live: true });
-assert.equal(panel.thenWords({ word: "blocked", at: from, to: from + M, looked: null }, NOW).looked, "not looked at yet");
-assert.equal(panel.screenTail("a\nb\nc\n\n", 2), "b\nc");
 
 console.log("panel ok");

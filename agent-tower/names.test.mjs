@@ -133,10 +133,10 @@ assert.equal(ask({ do: "status", by: "Work" }).ok, true, "any Eye may look");
 assert.match(ask({ do: "restart" }).why, /not status, start or end/);
 assert.match(ask({ do: "end" }, [], 3 * 60 * 1000).why, /too old/);
 const old = [term("t12", { "tower.eye": "1" })];
-assert.match(ask({ do: "end", area: "Personal" }, old).why, /serves every area: end it from its menu/);
+assert.equal(ask({ do: "end", area: "Personal" }, old).eye, null, "an old Eye without an area is no area's");
 assert.equal(ask({ do: "end", area: "Work" }, eyes).eye.address, "t9");
 assert.equal(model.eyeStatusText(config, eyes, (a) => a === "Personal"), "Work: t9, idle\nPersonal: starting\nInvesting: no Eye (eye: false)");
-assert.equal(model.eyeStatusText(config, old), "Work: t12, idle (the Eye for every area)\nPersonal: t12, idle (the Eye for every area)\nInvesting: no Eye (eye: false)");
+assert.equal(model.eyeStatusText(config, old), "Work: none\nPersonal: none\nInvesting: no Eye (eye: false)");
 
 // ── The scripts: each writes its request to the inbox, prints the answer's text, exits 0 or 1. ──
 async function script(name, args, answer, env = {}) {

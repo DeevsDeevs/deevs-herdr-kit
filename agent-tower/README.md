@@ -19,12 +19,10 @@ cp layouts/*.json ~/.config/herdr-app/layouts/
 herdr-app check ~/.config/herdr-app/mods/agent-tower
 ```
 
-`tower` puts the list in the sidebar and Details in its own column; `tower-solo` lets Files
-and Details take turns; `tower-wide` gives Details 420px; `tower-stack` puts Details under the
-list. `tower-work`, `tower-personal` and `tower-investing` are areas' own windows (an area's
-`layout`; see [examples/investing](examples/investing)); `tower-window` is the old whole-window
-layout, still understood but no longer switched to. The start script for the Eye,
-`tower-new`, `tower-project`, `tower-adopt` and `tower-eye` (below) ship inside the mod folder. Bind the window in `keys.json`
+`tower` puts the list in the sidebar and Details in its own column. An area may name a layout of
+your own as its window (`layout`, below). A layout file from before the views went still works:
+its bar above the centre is hidden and its stage stays empty. The start script for the Eye,
+`tower-new`, `tower-project` and `tower-eye` (below) ship inside the mod folder. Bind the window in `keys.json`
 ([keys.json](keys.json)): `{ "global": { "ctrl-s t": "mod.open:agent-tower" } }`.
 
 Needed: the `tower` skill at `~/.agents/skills/tower/` on each machine where leads or workers
@@ -53,12 +51,7 @@ falls back to its default and a toast names it.
   - `default`: true for the area shown first;
   - `machines`: hc machines whose tasks belong here (the first is where it "lives", so rows
     don't print it);
-  - `layout`: its own window (a layout name, such as `tower-work`): switching to it switches
-    layout;
-  - `views`: the views it offers (`list`, `board`, `timeline`, `radar`, `watchlist`), the first
-    where it opens;
-  - `buttons`: recipe ids shown as buttons in its window;
-  - `todo`: true keeps an empty Todo column for it in Board;
+  - `layout`: its own window (a layout name): switching to it switches layout;
   - `eye`: its Eye, `{ "agent", "folder", "rules" }` (each optional: an agent id, where it
     starts, lines put first in its message after the global `eye.rules`), or `false` for an
     area without an Eye.
@@ -83,15 +76,15 @@ falls back to its default and a toast names it.
   lead carries `task.project=<id>`. `tower-project` (below) writes this key for you. Example:
   `{ "id": "kite", "label": "Kite", "area": "personal", "home": "vps", "folders": { "": "~/kite" } }`:
   plan and chain on vps in `~/projects/kite`; a lead here works in `~/kite`.
-- `perf`: `true` appends one line per render (view, milliseconds, elements; for the list and the
-  stage also the model pass's milliseconds and one word for what made it run; for a list draw
-  over 30 ms also each part's milliseconds and its largest single step), per command (its
-  kind, milliseconds), per cut-off render (which view, how far it got; for the list also its
-  parts and largest step so far) and per one-second tick
+- `perf`: `true` appends one line per render (the list or the panel, milliseconds, elements; for
+  the list also the model pass's milliseconds and one word for what made it run, and for a draw
+  over 30 ms each part's milliseconds and its largest single step), per command (its kind,
+  milliseconds), per cut-off render (which copy, how far it got; for the list also its parts and
+  largest step so far) and per one-second tick
   that ran over 300 ms late (how late) to `<tower folder>/perf.jsonl`, no terminal text; past
   1 MiB the file moves to `perf.jsonl.1`. Off by default.
-- `doneSignal`: how another area shows a finish: `dot`, `pulse`, `line` or `off` (the
-  right-click on the area row sets it too).
+
+Keys from older versions are ignored: `doneSignal`, and an area's `views`, `buttons` and `todo`.
 
 **Which agent starts.** A lead: the agent picked in the composer for that recipe ("Led by"),
 else the recipe's `argv`, else its `lead`, else `roles.lead`. Workers: the recipe's `worker`,
@@ -116,11 +109,9 @@ The Eye on Codex, leads on Opus, workers on Sonnet:
 
 - **This computer:** `hc machine ls`, `label`, `kill`, `rm`, `ls --all` and `send` (to the
   shown area's Eye, only what you type; never `--force`); `mkdir`, `ls`, `date`, `rm` on
-  `~/.config/agent-tower/inbox` and `outbox`, which `tower-new`, `tower-adopt` and `tower-eye`
+  `~/.config/agent-tower/inbox` and `outbox`, which `tower-new`, `tower-project` and `tower-eye`
   write; Herdr's `knownAgents()` for the picker's icons; `open` or `xdg-open`
-  for a pull request link; `sh -c 'mkdir -p … && printf … >> …'` to append a line to
-  `~/.config/agent-tower/use.jsonl` when you switch a view, shape or variant; `mkdir` and
-  `hc read <agent> --lines 18` for Timeline's record (above). It reads
+  for a pull request link. It reads
   `~/.config/agent-tower/config.json` (else `~/.config/agent-tasks/`), and writes it only for
   `tower-project new` (one more project, over the text it read).
 - **Herdr:** `terminal.pin` (Pin to the top), `terminal.keep` and `space.select` (Keep),
@@ -148,19 +139,15 @@ The Eye on Codex, leads on Opus, workers on Sonnet:
   with `ps` and `lsof` or `/proc`; agy's conversation database is never opened, and an idle agy is
   matched by the message it was started with, the conversation's whole first message, begun
   after that agy started (`ps`); `history.jsonl` tells its folder and whether it left that
-  conversation; transcripts last written before it started are not opened). For Timeline's past
-  an ended agy (a run line naming agy, or a worker script whose `exec` line runs it) is matched
-  the same way within the time hc gives for it; only conversations whose folder was made when it
-  started are opened (`stat`). An ended agy shows nothing when another terminal started within 2
-  minutes of it on its machine with the same message (a live one keeps its conversation), or when
-  one started within 2 minutes of it there can no longer be looked up; an ended agy that wrote nothing can still be given a twin's
-  conversation when Tower never saw that twin (started outside the shown tasks). An agy conversation counts for a task or a folder only
-  when `history.jsonl` puts it in one folder, runs `git` in their folders, `gh pr view` there when `gh` is
-  installed, and `node ~/.agents/skills/chains/chain.mjs` for the newest chain link.
+  conversation; transcripts last written before it started are not opened), runs `git` in their
+  folders, `gh pr view` there when `gh` is installed, and `node ~/.agents/skills/chains/chain.mjs`
+  for the newest chain link.
 - **Restart lead:** `hc get <lead>` for when hc saw its agent end; `hc read <lead> --lines 400` for the
   exit line its agent printed (only the conversation id in it is used); `python3` with read.py on the
   lead's machine to find the conversation it was started with (the transcripts above, by folder and
-  time; agy as for an ended agy); once per quit and again when chosen. Right before typing, `hc read
+  time; an ended agy lead by the message it was started with, within the time hc gives for it, only
+  conversations whose folder was made when it started opened (`stat`)); once per quit and again
+  when chosen. Right before typing, `hc read
   <lead>` for the screen's last line (only to see that it is an empty prompt). No terminal text is
   kept. Then `hc send <lead> "cd <its folder> && env TOWER_TASK=… TOWER_WORKER=… <its argv> <resume
   words>"`, which Herdr stops after 6 s: a terminal running no agent gets the text as typed, and a
@@ -200,10 +187,9 @@ The Eye on Codex, leads on Opus, workers on Sonnet:
   never restarted: use New lead. It is looked up again when chosen, and nothing is typed unless the
   shell shows an empty prompt.
 - The magnifier (`ctrl-s /`) searches every task, agent and machine in every area.
-- The eye icon in the header starts the shown area's Eye (in the whole window, the icon in the
-  bar); right-click the Eye to end it.
-- A right-click on the area row flips the variants (how "done in another area" shows, what
-  stands at the left of a task); each flip is logged in `~/.config/agent-tower/use.jsonl`.
+- The eye icon in the header starts the shown area's Eye; right-click the Eye to end it.
+- Another area with something done you have not seen shows a dot by its name. A right-click on
+  the area row opens its menu (New task).
 - Narrow the sidebar below 160px for the rail.
 - A row that isn't a task yet has "Make a task" in its right-click menu.
 - A space made with the list's "New space" is a task from birth: titled with the space's name, in
@@ -288,89 +274,29 @@ An Eye keeps to its area by its rules and one check, not by a wall:
   of them. The skill tells an Eye to look at and message its own area's tasks only, and to send
   work for another area back to you.
 
-An Eye started before Eyes were per area (no `tower.area`) still works: it shows in every area
-that has no Eye of its own and doesn't say `eye: false`, until you end it. Each area keeps the
-words you typed for its Eye, and an Eye's space never shows as a space row.
+Each area keeps the words you typed for its Eye, and an Eye's space never shows as a space row.
+An Eye from before Eyes were per area (no `tower.area`) is no area's and does not show: end it by
+hand (`hc kill <address>`).
 
-## Old spaces as tasks: tower-adopt
+## A space as a task
 
-`tower-adopt` sits beside `tower-new` in the mod folder; Agent Tower must be showing.
+A space made outside Tower (no task in it yet) has "Make a task" in its row's right-click menu. It
+becomes one task by labels only: no agent is started, stopped or messaged. It is titled with the
+space's name; a home-folder name (`~`, your user name, `Downloads`) takes the lead's own title
+instead. No two tasks share a title: a clash adds the other machine's name, else a number. The area
+comes from the machine. The lead is the space's first agent (first tab, first pane); its other agents
+are workers. A plain shell belongs to the task quietly. Finished terminals are left alone. A space
+that already holds a task is left alone, and an older agent beside it becomes a task of its own.
+(`tower-adopt`, which did this for every space made before Tower, was removed.)
 
-- `tower-adopt` is a dry run: one line per space, and nothing changes.
-  `name [space id] (machine, quiet 3d) → "title" in area: lead t4, workers t5 t6`, or why the
-  space is left alone (it already hosts a task, nothing in it is live, it is the Eye's).
-- `tower-adopt --apply` makes every space it can into a task, by labels only: no agent is started,
-  stopped or messaged. Run again, it changes nothing.
-- One space is one task, titled with the space's name. A home-folder name (`~`, your user name,
-  `Downloads`) takes the lead's own title instead. No two tasks share a title: a clash adds the
-  other machine's name, else a number. The area comes from the machine. The lead is the space's
-  first agent (first tab, first pane); its other agents are workers. A plain shell belongs to the
-  task quietly (it sits in a tab of the space, so it gets no row). Finished terminals are left alone.
-- One space at a time, by hand:
-  `tower-adopt [--apply] --space <id or name> [--title <words>] [--lead <address>] [--area <id>]`.
-  The id is on each line of the dry run; a name several spaces share needs the id. The lead must
-  be a live terminal of that space. A dry run with the same flags shows exactly what `--apply`
-  will do.
+## Areas
 
-## Views
-
-The view switch changes what the centre shows, without restarting anything or losing the
-selection: **List** (the terminals, as before), **Board** (every area at once, a column per
-state), **Timeline** (each task's agents over time) or **Radar**. Keys: `ctrl-s s`, `ctrl-s o`,
-`ctrl-s g`, `ctrl-s r` (and `ctrl-s v` for a watchlist where an area has one). Where the switch
-sits is a variant (right-click on the area row): a bar above the centre (the default), one icon
-in the list's header, or a row at the foot of the list. The monitor icon lets a view take the
-whole window by hiding the list; the same icon brings it back. A task clicked in a view opens it
-on the list's screen, and "‹ Board" goes back. Every view draws from the same model, marks and
-words.
-
-**Areas.** Clicking an area, or `ctrl-s a` for the next one, opens that area's own window when its
-settings name a `layout` (the one moment Herdr restarts the mods), offers only its `views`, and
-shows its `buttons` (recipes). Each area comes back on what it was left on: its view, its shape,
-its selected task and the terminal in front, and the list's folds; an area visited for the first
-time opens on its first task, Needs you first. Words typed in the composer come back too. Lost on
-an area switch: a peek or the search that was open, scroll positions, and about half a second of
+Clicking an area, or `ctrl-s a` for the next one, shows it; an area whose settings name a `layout`
+opens that window (the one moment Herdr restarts the mods). Each area comes back on what it was
+left on: its selected task and the terminal in front, and the list's folds; an area visited for the
+first time opens on its first task, Needs you first. Words typed in the composer come back too. Lost
+on an area switch: a peek or the search that was open, scroll positions, and about half a second of
 redraw.
-
-Every switch of a view, a shape or a variant is appended to `~/.config/agent-tower/use.jsonl`
-with its time and whether a click or a key made it, and `use.md` beside it sums it up: how often
-each was chosen and, as an estimate, how long each view was on screen (counted only while the
-Herdr window was in front).
-
-### Timeline: what it keeps, and what it cannot know
-
-The list records every change of an agent's state to `~/.config/agent-tower/timeline/`, once a
-second from a timer, so it records while its window is covered or minimized and while the list
-itself is hidden (the whole-window shape):
-- `events.json`: states, where you looked and gaps, the last 2 days (7 until the first hourly move);
-- `screens.json`: the last 18 lines of an agent's screen when it stopped, asked or finished, 26 hours;
-- the long past, moved out of `events.json` once an hour:
-  - `tasks/<task>.json`, one file per task, thinned with age. Past 7 days, working stretches
-    under 10 minutes apart merge and messages keep 120 characters; past 30 days, under an hour
-    and 60 characters. Where you looked stays exact for 7 days, then one per agent per hour.
-  - `index.json` names the task files.
-  - `ended.json`: 90 days after a task ended, its file goes and one line stays (title, area,
-    from and to, agents, asks, time working, longest ask), kept a year.
-  - The folder stays under 25 MiB: past it, old looks go first, then ended tasks fold into
-    `ended.json` (oldest first), then live tasks thin a step further (oldest first).
-
-They stay on this computer. `screens.json` holds what your agents printed, and the task files
-keep their asks and Done messages cut short, so treat them like their transcripts. Timeline draws what was not recorded as a grey band, never as a quiet agent:
-
-- **Before you installed it**, nothing. An agent already running gets "Before recording" up to
-  the moment the list first saw it.
-- **While Herdr is closed or the computer sleeps**, no one watches. hc keeps running, so when you
-  come back each agent's state and since when are right, but changes in between are lost, and
-  so are agents that ended and were removed meanwhile. A computer that wakes for a few seconds
-  while asleep leaves one band: gaps under 10 seconds apart are joined, those seconds included.
-- **While a machine does not answer**, nothing from it. After it comes back, the time of a change
-  there is when Herdr saw it.
-- **A layout without agent-tower** records nothing, because Herdr has no background mod. Every
-  agent-tower layout has it.
-- **Faster than a second:** an agent that asks and is answered within a second or two may not show.
-  Its screen is read just after the change, not at it.
-- **Where you looked** is focus inside Herdr with its window in front. Reading an agent elsewhere
-  doesn't count, and what you typed is never recorded.
 
 Words: an **Eye** is an area's agent you tell what you want; an **area** is Work or Personal; a **task**
 is one piece of work; a **project** is a named home for many tasks, its memory on one machine; its **lead** plans and delegates; **workers** do the parts; a

@@ -18,7 +18,7 @@ if (scriptArgs[4] === "projects") {
     ? { ...t, labels: { ...t.labels, "task.project": n % 4 === 1 ? "north-field" : "bird-count" } } : t));
 }
 globalThis.__fx = { files: { ...fixture.files }, shared: {}, elements: 0, calls: 0, props: {}, fixture, active: true,
-  layout: { id: "root", children: [{ id: "sidebar", size: { px: 320 } }, { id: "work-view", active: "main", children: [{ id: "main" }, { id: "tower-stage" }] }] } };
+  layout: { id: "root", children: [{ id: "sidebar", size: { px: 320 } }, { id: "work-view", active: "main", children: [{ id: "main" }] }] } };
 const { default: AgentTasks } = await import(`${kit}/mods/agent-tower/main.js`);
 const settle = () => new Promise((r) => os.setTimeout(r, 5));
 const cx = { focus_handle: () => ({ focus() {} }), notify() {}, stop_propagation() {}, spawn(f) { Promise.resolve().then(() => f(cx)).catch(() => {}); },

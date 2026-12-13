@@ -208,24 +208,10 @@ def agy_history():
     return AGY_HISTORY
 
 
-# The one folder history.jsonl puts a conversation in (real path); None when it names none or several.
-def agy_folder(cid):
-    agy_history()
-    where = {os.path.realpath(w) for w in AGY_WHERE.get(cid, ())}
-    return where.pop() if len(where) == 1 else None
-
-
 # Whether history.jsonl puts a conversation in any folder other than `cwd`.
 def agy_elsewhere(cid, cwd):
     agy_history()
     return any(os.path.realpath(w) != os.path.realpath(cwd) for w in AGY_WHERE.get(cid, ()))
-
-
-# Conversations history.jsonl puts in exactly one folder, with their transcripts: the only agy
-# conversations whose folder a record says for sure.
-def agy_placed():
-    agy_history()
-    return [(cid, agy_transcript(cid)) for cid in AGY_WHERE if agy_folder(cid) and os.path.isfile(agy_transcript(cid))]
 
 
 # The message agy was started with: the word after the run line's last -i (Herdr appends a task
@@ -483,17 +469,7 @@ def read_transcript(path, tail, with_text):
     return out
 
 
-# ---- Turns, for Timeline's backfill: when each turn started and ended, and how it ended.
-
-# Tools that put a question to the person and wait for the answer.
-QUESTION_TOOLS = {"AskUserQuestion", "request_user_input", "ask_user", "askUserQuestion", "question"}
-# Turns read back from the end, a block more each time, until a record is older than since; never
-# more than TURNS_CAP (the answer says when it stopped there).
-TURNS_BLOCK = 1024 * 1024
-TURNS_CAP = 256 * 1024 * 1024
-TURNS_MAX = 500
-QUESTION_MAX = 200
-
+# ---- Transcript times (Restart lead).
 
 # The first timestamp at or after `offset` (a few lines in), as seconds ago; None if there is none.
 def first_ago(path, offset):
@@ -512,106 +488,6 @@ def first_ago(path, offset):
             if at is not None:
                 return at
     return None
-
-
-# How much of a transcript's end to read so it reaches `since_ago` seconds back: blocks doubling
-# from the end, each checked by its first timestamp only, until one is older or the file starts.
-# Returns (bytes, capped).
-def tail_since(path, since_ago):
-    size = os.path.getsize(path)
-    tail = TURNS_BLOCK
-    while tail < size:
-        if tail >= TURNS_CAP:
-            return TURNS_CAP, True
-        first = first_ago(path, size - tail)
-        if first is not None and first >= since_ago:
-            return tail, False
-        tail *= 2
-    return size, False
-
-
-def ends_with_question(text):
-    last = (text or "").strip().split("\n\n")[-1].strip()
-    return last if last.endswith("?") else None
-
-
-# (turns, covers): turns [{start, end, ended, question?, asks}] in epoch seconds on this clock, oldest
-# first; covers: the earliest time read (the tail's start), so what lies before it shows as unknown.
-# A turn starts at a prompt and ends at its last event. ended: "ask-tool" (a question tool left
-# unanswered), "question" (its last words end on "?" and no tool call came after them), "answer", or
-# None (it said nothing). asks: every question-tool wait in the turn, [from, to or None].
-def turns_of(path, tail):
-    out, cur, earliest = [], None, None
-    epoch = lambda a: None if a is None else round(NOW - a, 3)
-
-    def done(t):
-        if t is None:
-            return
-        asks = [[epoch(a), epoch(t["answered"].get(cid))] for cid, a in t["asks"]]
-        open_ask = any(to is None for _, to in asks)
-        question = ends_with_question(t["said"]) if t["said"] is not None and t["said_last"] else None
-        ended = "ask-tool" if open_ask else "question" if question else "answer" if t["said"] is not None else None
-        row = {"start": epoch(t["start"]), "end": epoch(t["end"]), "ended": ended, "asks": asks}
-        if question and not open_ask:
-            row["question"] = question.split("\n")[-1][-QUESTION_MAX:]
-        out.append(row)
-
-    for d in records(path, tail):
-        stamped = stamp(d) if isinstance(d, dict) else None
-        if stamped is not None and (earliest is None or stamped > earliest):
-            earliest = stamped
-        for e in events(d):
-            at = e[-1] if e[0] != "compact" else None
-            if e[0] == "prompt":
-                if at is None:
-                    continue
-                # Codex says task_started and user_message for one turn: the second joins the first.
-                if cur and not cur["events"]:
-                    continue
-                done(cur)
-                cur = {"start": at, "end": at, "said": None, "said_last": False, "asks": [], "answered": {}, "events": 0}
-                continue
-            if cur is None or at is None:
-                continue
-            cur["events"] += 1
-            cur["end"] = min(cur["end"], at)
-            if e[0] == "say":
-                cur["said"], cur["said_last"] = e[2], True
-            elif e[0] == "tool":
-                cur["said_last"] = False
-                if isinstance(e[1], str) and e[1] in QUESTION_TOOLS:
-                    cur["asks"].append((e[2], at))
-            elif e[0] == "result" and e[1] is not None:
-                cur["answered"].setdefault(e[1], at)
-    done(cur)
-    return out[-TURNS_MAX:], epoch(earliest)
-
-
-# A run line without the `env K=V ...` in front (the tower skill's spawn starts workers that way). A
-# spawn --agent leaves the agent's words in TOWER_AGENT; for agy its run line is an sh -c that hides
-# them, so those words stand in, with -i before the brief (the last word) as agy takes it.
-def unwrapped(argv):
-    if not argv or os.path.basename(argv[0]) != "env":
-        return argv
-    i, agent = 1, None
-    while i < len(argv) and "=" in argv[i] and not argv[i].startswith("-"):
-        key, value = argv[i].split("=", 1)
-        agent = value if key == "TOWER_AGENT" else agent
-        i += 1
-    rest = argv[i:]
-    words = (agent or "").split()
-    if words and rest[:2] == ["sh", "-c"] and len(rest) >= 5 and os.path.basename(words[0]) in AGY_NAMES:
-        return [w for w in words if w != "-i"] + ["-i", rest[-1]]
-    return rest
-
-
-def program_named(argv):
-    name = os.path.basename(argv[0]) if argv else ""
-    return name if name in ("claude", "codex", "pi") else None
-
-
-def program_of(path):
-    return "codex" if "/.codex/" in path else "pi" if "/.pi/" in path else "agy" if "/antigravity-cli/" in path else "claude"
 
 
 def claude_dir(cwd):
@@ -637,62 +513,12 @@ def codex_in(cwd, days):
     return found
 
 
-# Every transcript written in a folder since `since` (epoch seconds): Claude's and pi's by their
-# folder-named directories, Codex's by the cwd in each recent session's first line, agy's by
-# history.jsonl (agy_placed).
-def folder_transcripts(cwd, since):
-    cwd = cwd.rstrip("/") or "/"
-    found = glob.glob(f"{claude_dir(cwd)}/*.jsonl") + glob.glob(f"{pi_dir(cwd)}/*.jsonl")
-    found += codex_in(cwd, {time.strftime("%Y/%m/%d", time.localtime(t)) for t in (since, (since + NOW) / 2, NOW)})
-    found += [p for cid, p in quiet(agy_placed) or [] if agy_folder(cid) == os.path.realpath(cwd)]
-    return sorted({p for p in found if os.path.getmtime(p) >= since}, key=os.path.getmtime)
-
-
-# The newest timestamp in a transcript's last 64 KB, as seconds ago.
-def last_ago(path):
-    stamps = [stamp(d) for d in records(path, 65536) if isinstance(d, dict)]
-    stamps = [a for a in stamps if a is not None]
-    return min(stamps) if stamps else None
-
-
 # An agent hc lists as ended has no pid: its transcript is the one of its program in its folder whose
 # first and last records sit inside [created, finished] (epoch seconds), give or take ENDED_SLACK.
 # Several fit (agents started side by side in one folder): those whose first message is on the
 # terminal's argv (a brief given on the run line), then those that started within ENDED_SLACK of
 # created. Unless one is left, None: never a guess.
 ENDED_SLACK = 120
-
-
-def ended_transcript(program, cwd, created, finished, argv):
-    cwd = cwd.rstrip("/") or "/"
-    if program == "claude":
-        found = glob.glob(f"{claude_dir(cwd)}/*.jsonl")
-    elif program == "pi":
-        found = glob.glob(f"{pi_dir(cwd)}/*.jsonl")
-    elif program == "codex":
-        found = codex_in(cwd, {time.strftime("%Y/%m/%d", time.localtime(created + d)) for d in (-86400, 0, 86400)})
-    elif program in ("agy", None):
-        # agy, or a run line that names no program (a worker script, Herdr's shell wrapper).
-        return quiet(agy_ended, argv, cwd, created, finished)
-    else:
-        return None
-    fits = []
-    for path in found:
-        if os.path.getmtime(path) < created - ENDED_SLACK:
-            continue
-        first, last = first_ago(path, 0), last_ago(path)
-        if first is None or last is None:
-            continue
-        first, last = NOW - first, NOW - last
-        if created - ENDED_SLACK <= first and last <= finished + ENDED_SLACK:
-            fits.append((path, first))
-    if len(fits) > 1:
-        line = loose(" ".join(argv[1:]))
-        said = [f for f in fits if (lambda t: bool(t) and t in line)(loose(opening(f[0], TASK_HEAD[program])[0] or "")[:100])]
-        fits = said or fits
-    if len(fits) > 1:
-        fits = [f for f in fits if f[1] <= created + ENDED_SLACK]
-    return fits[0][0] if len(fits) == 1 else None
 
 
 # An ended agy (its run line names agy): the one conversation whose whole first message is the run
@@ -864,64 +690,10 @@ def agy_born(dirs):
     return born
 
 
-def turns_entry(path, since, have, tail):
-    st = os.stat(path)
-    entry = {"path": path, "program": program_of(path), "mtime": st.st_mtime, "size": st.st_size}
-    if have.get(path) == [st.st_mtime, st.st_size]:
-        entry["same"] = True
-    else:
-        read, capped = (tail, tail < st.st_size) if tail else tail_since(path, NOW - since)
-        turns, covers = turns_of(path, read)
-        entry["turns"] = [t for t in turns if t["end"] >= since]
-        # covers: the earliest time read, the file's first record when it was read whole.
-        entry.update({"covers": covers, "read": min(read, st.st_size), "capped": capped})
-    return entry
+# ---- A transcript's first message (Restart lead).
 
-
-def turns_request(req):
-    since = NOW - float(req.get("since_s") or 86400)
-    have = {k: list(v) for k, v in (req.get("have") or {}).items()}
-    tail = int(req.get("tail") or 0)
-    terminals, folders, ended = {}, {}, set()
-    open_prefetch([p for spec in req.get("terminals") or [] if spec.get("pid") for p in tree(spec["pid"])])
-    for spec in req.get("terminals") or []:
-        argv = unwrapped(spec.get("argv") or [])
-        # Ended (finished_s and created_s: seconds ago on the caller's clock): found by folder and time.
-        if spec.get("finished_s") is not None and spec.get("created_s") is not None and spec.get("cwd") and "--session" not in argv:
-            program = spec.get("program") or program_named(argv)
-            path = ended_transcript(program, spec["cwd"], NOW - float(spec["created_s"]), NOW - float(spec["finished_s"]), argv)
-            ended.add(spec.get("key"))
-            # Another terminal began with the same message beside it (Timeline says so): not sure whose.
-            if spec.get("twin") and path and program_of(path) == "agy":
-                path = None
-        else:
-            path = find_transcript(spec.get("pid"), argv, spec.get("cwd"))
-        terminals[spec.get("key")] = path
-    # An agy conversation an ended terminal shares with another terminal of the request is not its for
-    # sure. A live one keeps what it holds.
-    paths = [p for p in terminals.values() if p and program_of(p) == "agy"]
-    for key, path in terminals.items():
-        lost = key in ended and paths.count(path) > 1
-        terminals[key] = turns_entry(path, since, have, tail) if path and not lost else None
-    for cwd in req.get("folders") or []:
-        folders[cwd] = [turns_entry(p, since, have, tail) for p in folder_transcripts(cwd, since)]
-    return {"terminals": terminals, "folders": folders}
-
-
-# ---- Tasks, for Timeline's long past: transcripts whose first message names "on task <id>" (a
-# worker's brief ends so), with their turns, found without hc (it forgets ended agents after a day).
-
-TASK_NAMED = re.compile(r"\bon task `?([A-Za-z0-9_-]+)")
 # Only the start of a file is read for its first message; Codex writes its instructions first.
 TASK_HEAD = {"claude": 65536, "pi": 65536, "codex": 262144, "agy": 16384}
-TASKS_SINCE = 30 * 86400
-RUN_NAME = re.compile(r"--name[= ]+([A-Za-z0-9_.-]+)(?= |$)")
-# The tower skill's spawn: `tower.mjs spawn <role> ... "<brief>"` names the worker <task>-<role>, the
-# task its lead's (or sub-lead's) first message names; the brief it adds starts at SPAWN_END.
-SPAWN = "tower.mjs spawn "
-SPAWN_ROLE = re.compile(r"([a-z][a-z0-9-]*)(?= |$)")
-SPAWN_END = re.compile(r"\s*When done or blocked, report with: .*$", re.S)
-LEAD_TASK = re.compile(r"\b(?:lead|on) task `?([A-Za-z0-9_-]+)")
 
 
 # The first message, the cwd and the session id, from the first `size` bytes.
@@ -951,108 +723,6 @@ def opening(path, size):
 
 def loose(text):
     return re.sub(r"[\s\\'\"`]+", " ", text).strip()
-
-
-def strings(x):
-    if isinstance(x, str):
-        yield x
-        if x.startswith("{"):
-            try:
-                yield from strings(json.loads(x))
-            except ValueError:
-                pass
-    elif isinstance(x, dict):
-        for v in x.values():
-            yield from strings(v)
-    elif isinstance(x, list):
-        for v in x:
-            yield from strings(v)
-
-
-# The task a transcript's agent leads or works on, from its first message.
-def task_of(path):
-    text, _ = opening(path, TASK_HEAD[program_of(path)])
-    m = LEAD_TASK.search(text or "")
-    return m.group(1) if m else None
-
-
-# {command: name} from the `hc run ... --label task.id=<id> --name <name> ... "<brief>"` lines
-# of every transcript here that names one of these ids that way, and from the tower skill's
-# `tower.mjs spawn <role> ... "<brief>"` lines of the transcripts that lead one of these tasks.
-def run_names(paths, ids):
-    if not paths or not ids:
-        return {}
-    try:
-        hits = subprocess.run(["grep", "-lF", "-e", SPAWN] + [a for i in ids for a in ("-e", f"task.id={i}")] + ["--"] + paths,
-                              capture_output=True, text=True, timeout=20).stdout.splitlines()
-    except (OSError, subprocess.SubprocessError):
-        return {}
-    names = {}
-    for path in hits:
-        task = False
-        with open(path, "rb") as f:
-            for line in f:
-                spawns = SPAWN.encode() in line
-                if not spawns and (b"--name" not in line or b"task.id=" not in line):
-                    continue
-                try:
-                    d = json.loads(line)
-                except ValueError:
-                    continue
-                if spawns and task is False:
-                    task = task_of(path)
-                for text in strings(d):
-                    text = loose(text)
-                    if spawns and task in ids:
-                        parts = text.split(SPAWN)[1:]
-                        for part in parts:
-                            role = SPAWN_ROLE.match(part)
-                            if role:
-                                names[text if len(parts) == 1 else part] = f"{task}-{role.group(1)}"
-                    runs = text.split("hc run ")[1:]
-                    for run in runs:
-                        name = RUN_NAME.search(run)
-                        if name and any(f"task.id={i}" in run for i in ids):
-                            # One run in the command: its brief may sit before it, in a variable.
-                            names[text if len(runs) == 1 else run] = name.group(1)
-    return names
-
-
-def tasks_request(req):
-    since = NOW - float(req.get("since_s") or TASKS_SINCE)
-    ids = set(req.get("ids") or [])
-    have = {k: list(v) for k, v in (req.get("have") or {}).items()}
-    paths = glob.glob(f"{HOME}/.claude/projects/*/*.jsonl") + glob.glob(f"{HOME}/.codex/sessions/*/*/*/*.jsonl") \
-        + glob.glob(f"{HOME}/.pi/agent/sessions/*/*.jsonl") + [p for _, p in quiet(agy_placed) or []]
-    paths = [p for p in paths if os.path.getmtime(p) >= since]
-    found = []
-    for path in paths:
-        program = program_of(path)
-        text, meta = opening(path, TASK_HEAD[program])
-        if program == "agy":
-            meta = {"cwd": agy_folder(agy_cid(path)), "session": agy_cid(path)}
-        named = TASK_NAMED.search(text or "")
-        if not named or (ids and named.group(1) not in ids):
-            continue
-        said = HC_FROM.search(text)
-        said = said.group(2) if said else text
-        # A spawned worker's brief without the ending spawn added (its lead's spawn line has none).
-        core = loose(SPAWN_END.sub("", said))[:100] if SPAWN_END.search(said) else None
-        found.append((path, named.group(1), loose(said)[:100], core, meta))
-    names = run_names(paths, {f[1] for f in found})
-    out = []
-    for path, task, brief, core, meta in found:
-        entry = turns_entry(path, since, have, 0)
-        first, last = first_ago(path, 0), last_ago(path)
-        entry.update({
-            "task": task, "cwd": meta["cwd"], "session": meta["session"] or os.path.basename(path)[:-6],
-            "first": None if first is None else round(NOW - first, 3), "last": None if last is None else round(NOW - last, 3),
-        })
-        name = next((n for run, n in names.items() if (brief and brief in run) or (core and core in run)), None)
-        if name:
-            entry["name"] = name
-        out.append(entry)
-    return sorted(out, key=lambda e: e["first"] or 0)
 
 
 def agent(spec, with_text):
@@ -1221,13 +891,6 @@ def chain(cwd, names):
 
 def main():
     req = json.loads(sys.argv[1])
-    # Timeline's backfill asks for turns only.
-    if "turns" in req:
-        sys.stdout.write(json.dumps({"now": NOW, "turns": turns_request(req["turns"])}))
-        return
-    if "tasks" in req:
-        sys.stdout.write(json.dumps({"now": NOW, "tasks": tasks_request(req["tasks"])}))
-        return
     # Restart lead: {program, argv, cwd, created_s, finished_s, quit_ms, named?}: created_s and finished_s as
     # seconds ago on the caller's clock, quit_ms hc's status_ms for the lead on this machine.
     if "restart" in req:

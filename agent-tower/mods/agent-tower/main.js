@@ -149,8 +149,8 @@ function restartOf(item, now, changes, config) {
   const found = start && !restartUnderWay(item, now, changes) ? restartFound.get(model.restartKey(item.lead, changes)) : null;
   return found?.session ? { start, session: found.session, words: model.resumeWords(config, item.lead, start.program) } : null;
 }
-// A render, timed with the elements it built: for the list, the stage and each view. A render
-// inside another (a view in the stage) is counted in both: the outer one carries its count over.
+// A render, timed with the elements it built (the list). A render inside another is counted in
+// both: the outer one carries its count over.
 // The depth and the carried count live in the render's frame, so a cut-off render's go with it.
 function timedRender(view, draw) {
   if (!perfLog.on || !frame) return draw();
@@ -169,8 +169,8 @@ function timedRender(view, draw) {
   const mine = f.carried + perf.elements();
   if (!f.depth) mark();
   const ms = perf.now() - t0;
-  // The list's or stage's own line carries the model passes inside it (a view's, nested, doesn't),
-  // and a slow list draw its parts.
+  // The list's own line carries the model passes inside it (a nested render's doesn't), and a slow
+  // list draw its parts.
   perfLog.render(view, ms, mine, f.depth ? undefined : { model: round(f.modelMs), why: f.why, ...(f.clock && ms > SLOW_MS && drawFacts(f.clock)) });
   f.carried = f.depth ? outer + mine : 0;
   return out;
@@ -219,109 +219,21 @@ const AREA = "agent-tower.area";
 const PIN = "agent-tower.pin";
 // When you last left each area ({area: ms}): news in an area is what finished after that.
 const AREA_LEFT = "agent-tower.areaLeft";
-// The finished-elsewhere signal shown on the area switch: dot, pulse, line or off.
-const DONE_SIGNAL = "agent-tower.doneSignal";
-const SIGNAL_LABEL = { dot: "Dot by the area name", pulse: "Breathing dot by the area name", line: "Line at the bottom", off: "Off" };
 // One "Hide text" for the whole Tower (the card's footer flips it): agents' own words go.
 const HIDE_TEXT = "agent-tower.hideText";
 const hidden = () => shared(HIDE_TEXT) === true;
-// What stands at the left of a task row (model.ROW_MARKS).
-const ROW_MARK = "agent-tower.rowMark";
-// Where the view switch sits (an experiment, never beside the area words): "bar", above the
-// centre (the layout's tower-viewbar block); "menu", one icon in the list's header opening the
-// views; "bottom", a row at the foot of the list.
-const VIEW_SWITCH = "agent-tower.viewSwitch";
-const VIEW_SWITCHES = ["bar", "menu", "bottom"];
-// The bar by default (until you pick); a layout without the bar block gets the header icon.
-const viewSwitch = () => {
-  const v = VIEW_SWITCHES.includes(shared(VIEW_SWITCH)) ? shared(VIEW_SWITCH) : VIEW_SWITCHES[0];
-  return v === "bar" && !find(layout(), "tower-viewbar") ? "menu" : v;
-};
-// The five choices, each a setting you can flip, logged like any variant.
-const CHOICES = {
-  listInView: { title: "A list row while a view is up", ids: ["into", "peek"], labels: { into: "Goes into the task", peek: "Peeks, the view stays" } },
-  agentInView: { title: "An agent clicked in a view", ids: ["into", "peek"], labels: { into: "Goes into its task", peek: "Peeks, the view stays" } },
-  otherArea: { title: "A task in another area", ids: ["switch", "stay"], labels: { switch: "Brings its area's window", stay: "Shows it here" } },
-  areaMenu: { title: "Right-click on the area row", ids: ["area", "settings"], labels: { area: "The area's menu", settings: "These settings" } },
-  doubleClick: { title: "Double-click on a task", ids: ["same", "rename"], labels: { same: "Same as a click", rename: "Renames it" } },
-};
-const choiceKey = (name) => `agent-tower.choice.${name}`;
-const choice = (name) => (CHOICES[name].ids.includes(shared(choiceKey(name))) ? shared(choiceKey(name)) : CHOICES[name].ids[0]);
-// The switches you can flip (a right-click on the area row), each flip logged with logUse.
-const SWITCHES = [
-  { key: DONE_SIGNAL, name: "doneSignal", title: "Done in another area", ids: model.DONE_SIGNALS, labels: SIGNAL_LABEL },
-  { key: ROW_MARK, name: "rowMark", title: "Left of a task", ids: model.ROW_MARKS, labels: { state: "Its state", agents: "How many agents work" } },
-  { key: VIEW_SWITCH, name: "viewSwitch", title: "Views switch", ids: VIEW_SWITCHES,
-    labels: { menu: "One icon in the list's header", bar: "A bar above the centre", bottom: "A row at the foot of the list" } },
-  ...Object.entries(CHOICES).map(([name, c]) => ({ key: choiceKey(name), name, ...c })),
-];
-// Rows and headers of the switches popup, compact: eight sections fit the window.
-const SWITCH_ROW = 26;
-const SWITCH_HEAD = 22;
 // The lead agent last picked in the composer, per recipe: {recipeId: agentId}.
 const LEAD_PICK = "agent-tower.leadPick";
 // Where tower-new and the mod exchange requests: ~/.config/agent-tower for the Herdr app itself;
 // a Herdr with its own app home (a sandbox) keeps its own, so two apps never take one request.
 const towerDir = () => (appHome() === `${home()}/.config/herdr-app` ? `${home()}/.config/agent-tower` : `${appHome()}/agent-tower`);
-// Every switch of a view or a variant, one JSON line each, so unused ones can be removed.
-const useFile = () => `${towerDir()}/use.jsonl`;
-// how: what made it ("click", "key", "menu").
-function logUse(what, from, to, how = "click") {
-  const line = JSON.stringify({ at: new Date().toISOString(), what, from: from ?? null, to, how });
-  return exec("sh", ["-c", 'mkdir -p "$(dirname "$1")" && printf "%s\\n" "$2" >> "$1"', "use", useFile(), line])
-    .then(() => {
-      // use.md reads the whole log: made again at most every 10 minutes (and when the list closes).
-      if (Date.now() - useSummaryAt < USE_SUMMARY_MS) return;
-      useSummaryAt = Date.now();
-      return writeUseSummary();
-    }).catch(() => null);
-}
-const USE_SUMMARY_MS = 10 * 60 * 1000;
-let useSummaryAt = 0;
 
-// use.md beside the log: what you switched to, how often, and about how long each view was on screen.
-async function writeUseSummary() {
-  const text = await readTextFile(useFile()).catch(() => null);
-  const path = `${towerDir()}/use.md`;
-  const old = await readTextFile(path).catch(() => null);
-  await writeTextFile(path, model.useSummary(text, Date.now()), old).catch(() => null);
-}
-// ── Views: the list, and Board and Timeline drawn by the stage copy (props.stage) from the
-// same model. agent-tower.view: {view, shape, back}; shape "sidebar" puts the view in the centre
-// beside the list (the layout's stack "work-view"), "window" switches to the tower-window layout
-// (back: the layout to return to). Switching a view restarts nothing: only the shape is a layout.
-const VIEW = "agent-tower.view";
-const VIEWS = [
-  { id: "list", label: "List", icon: "view-list", key: "ctrl-s s" },
-  { id: "board", label: "Board", icon: "view-board", key: "ctrl-s o" },
-  { id: "timeline", label: "Timeline", icon: "view-timeline", key: "ctrl-s g" },
-  { id: "radar", label: "Radar", icon: "view-radar", key: "ctrl-s r" },
-  { id: "watchlist", label: "Watchlist", icon: "view-watchlist", key: "ctrl-s v" },
-];
-// Offered where an area's settings name no views of their own.
-const DEFAULT_VIEWS = ["list", "board", "timeline", "radar"];
-// The views an area offers, in its settings' order (the first is where it opens).
-function viewsOf(areaId) {
-  const a = liveConfig.areas.find((x) => x.id === areaId);
-  const ids = Array.isArray(a?.views) && a.views.length ? a.views : DEFAULT_VIEWS;
-  return ids.map((id) => VIEWS.find((v) => v.id === id)).filter(Boolean);
-}
-// The recipes an area's window shows as buttons.
-const buttonsOf = (areaId) => {
-  const a = liveConfig.areas.find((x) => x.id === areaId);
-  return (a?.buttons ?? []).map((id) => liveConfig.recipes.find((r) => r.id === id && r.area === areaId)).filter(Boolean);
-};
-// Per area, what to come back to: {area: {view, shape, selected, focus}}.
+// Per area, what to come back to: {area: {selected, focus, layout}}.
 const AREA_MEMORY = "agent-tower.areaMemory";
 // After an area switch: what the copies of the new window restore once ({area, selected, focus, at}).
 const ARRIVE = "agent-tower.arrive";
 // The last layout used that is not an area's own (where an area without one returns to).
 const BASE_LAYOUT = "agent-tower.baseLayout";
-// One Eye per area (eye-per-area.md): labelled tower.area, TOWER_AREA in its environment. Off, one
-// Eye for all areas as before (no tower.area, no TOWER_AREA); an older Eye for all still serves
-// every area without its own.
-const EYE_PER_AREA = true;
-const eyeKey = (area) => (EYE_PER_AREA ? area : "all");
 // Eyes starting, by area ({area: ms}), so every copy (the list, the bar alone) dims its start.
 const EYE_STARTING = "agent-tower.eyeStarting";
 const markEyeStarting = (area, on) => {
@@ -330,62 +242,9 @@ const markEyeStarting = (area, on) => {
   else delete now[area];
   setShared(EYE_STARTING, now);
 };
-// A recipe button pressed: the list opens its composer on it ({recipe, at}).
+// The area menu's New task: the list opens its composer ({recipe, at}).
 const COMPOSE = "agent-tower.compose";
-// The whole-window shape hides the sidebar column (no restart).
-const sidebarHidden = () => Boolean(find(layout(), "sidebar")?.hidden) || shared("layout") === WINDOW_LAYOUT;
-const WINDOW_LAYOUT = "tower-window";
-const STAGE_STACK = "work-view";
-const viewNow = () => ({ view: "list", shape: "sidebar", back: null, ...(shared(VIEW) ?? {}) });
-const viewIcon = (name) => svg(`mods/agent-tower/${name}.svg`);
-// Timeline's past (model.recordStep): written by one copy at a time (the lease), every 5 s at
-// most, merged when another writer changed the file; RECORDED tells Timeline to read it again.
-const RECORDED = "agent-tower.recorded";
-const recDir = () => `${towerDir()}/timeline`;
 
-// writeTextFile only if the file is as last read; on a conflict, read theirs, merge, write again.
-async function writeMerged(path, value, expected, merge, given = null) {
-  let text = given ?? JSON.stringify(value);
-  try {
-    await writeTextFile(path, text, expected);
-    return { text, value };
-  } catch {
-    const theirs = await readTextFile(path).catch(() => null);
-    let parsed = null;
-    try {
-      parsed = theirs ? JSON.parse(theirs) : null;
-    } catch {}
-    const merged = parsed ? merge(parsed, value) : value;
-    text = JSON.stringify(merged);
-    await writeTextFile(path, text, theirs);
-    return { text, value: merged };
-  }
-}
-
-// A recorder file. Herdr refuses one over 1 MiB, to read and also to write (a write reads it first),
-// so one found over it is read through cat (exec takes 8 MiB), moved aside to <file>.big, and
-// returned as big: the caller trims it and writes it anew. {text, big}.
-async function readRecorderFile(path) {
-  try {
-    return { text: await readTextFile(path), big: null };
-  } catch (e) {
-    if (!/1 MiB/.test(String(e?.message ?? e))) return { text: null, big: null };
-    const r = await exec("cat", [path]).catch(() => null);
-    await exec("mv", ["-f", path, `${path}.big`]).catch(() => null);
-    return { text: null, big: r?.code === 0 ? r.stdout : "" };
-  }
-}
-
-// Said once per file and session in Herdr's log when a recorder file had to be trimmed.
-const trimmedLogged = new Set();
-function logTrim(file, gone, why) {
-  if (!gone || trimmedLogged.has(file)) return;
-  trimmedLogged.add(file);
-  console.log(`agent-tower: timeline/${file} ${why}: ${gone} oldest entries trimmed to stay under Herdr's 1 MiB file limit`);
-}
-
-// The last layout the docked list started in (for logging tower against tower-stack).
-const LAST_LAYOUT = "agent-tower.lastLayout";
 // Settings warnings already shown, and when: {key: ms} (once a day each).
 const WARNED = "agent-tower.warned";
 // A new space was made from the composer's "New space on…" menu: the list closes its composer.
@@ -397,71 +256,30 @@ const DRAFT = "agent-tower.draft";
 // Workers just kept, whose new tab the list names after them: [{address, name}].
 const KEPT = "agent-tower.kept";
 
-// The moment Timeline picked ({key, address, at}); another task's selection clears it.
-const MOMENT = "agent-tower.moment";
-
-// The layout follows a view and a shape: the whole window hides the sidebar column, the centre's
-// stack shows the stage for a view other than the list. Nothing restarts.
-function applyShape(view, shape) {
-  const sidebar = find(layout(), "sidebar");
-  const hide = shape === "window" && (view !== "list" || viewSwitch() === "bar");
-  if (sidebar && Boolean(sidebar.hidden) !== hide) run(hide ? "layout.hide" : "layout.show", { id: "sidebar" });
-  showStage(view);
-}
-
-// Show a view, or a shape: remembered, logged with what made it, the layout following.
-function setView(to, how) {
-  const cur = viewNow();
-  // The way back to a view you came from lasts until you switch by other means.
-  const next = { ...cur, from: null, ...to };
-  if (next.view === cur.view && next.shape === cur.shape) {
-    if (cur.from && !next.from) setShared(VIEW, next);
-    return;
-  }
-  if (next.view !== cur.view) logUse("view", cur.view, next.view, how);
-  if (cur.view === "timeline" && next.view !== "timeline" && shared(MOMENT)) setShared(MOMENT, null);
-  const was = sidebarHidden();
-  const hide = next.shape === "window" && (next.view !== "list" || viewSwitch() === "bar");
-  // The shape on screen, whatever made it change (its icon, a view key, List).
-  if (was !== hide) logUse("shape", was ? "window" : "sidebar", hide ? "window" : "sidebar", how);
-  // The old whole-window layout (tower-window) is left for the layout you came from.
-  if (shared("layout") === WINDOW_LAYOUT && !hide) run("layout.switch", { name: [cur.back, shared(BASE_LAYOUT), "tower"].find((n) => n && n !== WINDOW_LAYOUT) });
-  else applyShape(next.view, next.shape);
-  setShared(VIEW, next);
-}
-
-// Another area: what is left is remembered (view, shape, selected task, focused terminal), the
-// area's own window opens if it names one (a layout switch: the one restart), and what it was
-// left on comes back. how: "click" or "key".
-function goArea(to, how) {
+// Another area: what is left is remembered (selected task, focused terminal, layout), the area's
+// own window opens if it names one (a layout switch: the one restart), and what it was left on
+// comes back.
+function goArea(to) {
   const from = shared(AREA) ?? null;
   if (!to || to === from) return;
   const now = Date.now();
-  // Two copies hearing one key (two stages in a window) must not move two areas.
+  // Two copies hearing one key must not move two areas.
   if (now - (shared(AREA_SWITCHED) ?? 0) < 400) return;
   setShared(AREA_SWITCHED, now);
-  const v = viewNow();
   const memory = { ...(shared(AREA_MEMORY) ?? {}) };
   // Only what belongs to the area left is its memory: another area's task or terminal never is.
   const sel = shared(SELECTED);
   const focus = focused()?.terminal ?? null;
   const layoutNow = shared("layout");
-  if (from) memory[from] = { view: v.view, shape: v.shape, selected: sel?.area === from ? sel.key : null, focus: focus && areaOfAddress(focus) === from ? focus : null,
-    layout: layoutNow && layoutNow !== WINDOW_LAYOUT && !liveConfig.areas.some((x) => x.layout === layoutNow && x.id !== from) ? layoutNow : null };
+  if (from) memory[from] = { selected: sel?.area === from ? sel.key : null, focus: focus && areaOfAddress(focus) === from ? focus : null,
+    layout: layoutNow && !liveConfig.areas.some((x) => x.layout === layoutNow && x.id !== from) ? layoutNow : null };
   setShared(AREA_MEMORY, memory);
   if (from) setShared(AREA_LEFT, { ...(sharedOr(AREA_LEFT) ?? {}), [from]: now });
-  logUse("area", from, to, how);
-  const offered = viewsOf(to).map((x) => x.id);
   const back = memory[to] ?? {};
-  const view = offered.includes(back.view) ? back.view : offered[0] ?? "list";
-  const shape = back.shape ?? "sidebar";
   setShared(AREA, to);
-  if (v.view === "timeline" && view !== "timeline" && shared(MOMENT)) setShared(MOMENT, null);
-  setShared(VIEW, { ...v, view, shape });
   setShared(ARRIVE, { area: to, selected: back.selected ?? null, focus: back.focus ?? null, at: now });
   const want = back.layout ?? liveConfig.areas.find((a) => a.id === to)?.layout ?? shared(BASE_LAYOUT) ?? null;
   if (want && want !== shared("layout") && layouts().includes(want)) run("layout.switch", { name: want });
-  else applyShape(view, shape);
 }
 
 // When the last area switch happened (one per key, whichever copy hears it).
@@ -475,24 +293,10 @@ function areaOfAddress(address) {
 }
 
 // The next area in the settings' order (ctrl-s a).
-function nextArea(how) {
+function nextArea() {
   const areas = liveConfig.areas;
   const at = areas.findIndex((a) => a.id === shared(AREA));
-  if (areas.length > 1) goArea(areas[(at + 1) % areas.length].id, how);
-}
-
-// A recipe button: the list opens its composer on that recipe (beside it, if the list was hidden).
-function pressRecipe(recipe) {
-  setShared(COMPOSE, { recipe: recipe.id, at: Date.now() });
-  if (sidebarHidden()) setView({ shape: "sidebar" }, "click");
-}
-
-// The centre of a sidebar-shape layout follows the view (the list's copy does it on render, so
-// it holds after a layout switch too).
-function showStage(view) {
-  const stack = find(layout(), STAGE_STACK);
-  const want = view === "list" ? "main" : "tower-stage";
-  if (stack && stack.active !== want && find(stack, want)) run("layout.select", { stack: STAGE_STACK, child: want });
+  if (areas.length > 1) goArea(areas[(at + 1) % areas.length].id);
 }
 
 const eyeIcon = (size, color) => svg("mods/agent-tower/eye.svg").size(size).flex_none().text_color(color);
@@ -502,7 +306,7 @@ const TITLES = "agent-tower.titles";
 // A found lead's (or Eye's) one label call, with the names its space.new gave, so they stay ours to
 // keep in step (model.wantedNames).
 const leadLabels = (p) => [
-  ...(p.eye ? ["tower.eye=1", ...(p.eyeArea ? [`tower.area=${p.eyeArea}`] : [])] : [...model.leadPairs(p), `${model.TAB_NAME}=${model.LEAD_TAB}`]),
+  ...(p.eye ? ["tower.eye=1", `tower.area=${p.eyeArea}`] : [...model.leadPairs(p), `${model.TAB_NAME}=${model.LEAD_TAB}`]),
   `${model.SPACE_NAME}=${p.name}`,
 ];
 // Before the rename these lived under agent-tasks.*; read them until the new key is written.
@@ -531,7 +335,7 @@ let settingsFile = null;
 let settingsText = null;
 // The settings changed and were read again: every copy reads them too ({at}).
 const CONFIG_AT = "agent-tower.configAt";
-// The settings as last read by this copy (area views and buttons are read outside a View).
+// The settings as last read by this copy (areas are read outside a View).
 let liveConfig = model.DEFAULTS;
 
 async function loadConfig(quiet = false) {
@@ -617,9 +421,7 @@ const closeAll = (keys, terms) => [...new Set(keys.flatMap((k) => model.closeSet
 // the list's own peek: Herdr's dialog with this mod as its header, which says on which machine
 // and in which task the terminal runs, and keeps it where Keep can work (Herdr's peek can't).
 function goTo(address) {
-  // A pane in the centre is hidden while a view or the whole window is up: peek there instead.
-  const viewUp = viewNow().view !== "list" || sidebarHidden();
-  if (!viewUp && hasPane(address)) {
+  if (hasPane(address)) {
     if (shared(PEEKED)) setShared(PEEKED, null);
     return run("pane.focus", { terminal: address });
   }
@@ -672,8 +474,10 @@ const tabComing = (address) => (shared(KEPT) ?? []).some((k) => k.address === ad
 // timeout, overlay}. ──
 const isToast = () => {
   const p = props();
-  return Boolean(p) && !p.menu && !p.peekBar && !p.paneHead && !p.stage && !p.stageBar && !p.viewBar && p.overlay != null && ("level" in p || "title" in p);
+  return Boolean(p) && !p.menu && !p.peekBar && !p.paneHead && !gone(p) && p.overlay != null && ("level" in p || "title" in p);
 };
+// The blocks of the cut views (stage, the bar above the centre) in a layout file from before: drawn empty.
+const gone = (p) => Boolean(p?.stage || p?.stageBar || p?.viewBar);
 const TOAST_DOT = { error: "blocked", warning: "working", success: "done", info: "accent" };
 
 // The shipped spaces mod's menu: a popup is as tall as its items; height is only the most.
@@ -681,24 +485,12 @@ function openSpaceMenu(spaceId) {
   openOverlay({ mod: "menu", kind: "popup", width: 200, height: 260, props: { tab: "space", target: { id: spaceId } } });
 }
 
-// Ctrl-S / from anywhere: the list comes back if it was hidden, and its search opens.
-const SEARCH_OPEN = "agent-tower.searchOpen";
-function askSearch() {
-  if (sidebarHidden()) setView({ shape: "sidebar" }, "key");
-  setShared(SEARCH_OPEN, Date.now());
-}
-
-// What a view, Details or a peek asks the list to do (paths-grammar.md): {action, key?, address?,
-// agent?, moment?, area?, at}. "enter": go into the task (agent: open that one instead of the lead);
-// "open": an agent (rule 2, by choice 2); "pick": select only (a moment); "menu": the right-click
-// menu of a task, an agent or an area. The copy on screen takes it once: the list, or the stage
-// while the list is hidden.
+// What Details, a toast, a pane header or a peek asks the list to do (paths-grammar.md): {action,
+// key?, address?, agent?, area?, at}. "enter": go into the task (agent: open that one instead of the
+// lead); "open": an agent, in its task; "menu": the right-click menu of a task,
+// an agent or an area. The docked list takes it once.
 const ACT = "agent-tower.act";
 const act = (req) => setShared(ACT, { ...req, at: Date.now() });
-// The id of the copy that acts (the list while it shows, else the stage): a menu opened anywhere
-// (a view, Details) names it as "from", so its Rename, End… and so on reach a copy that can do them.
-// A popup opens only from a click, so menus are opened where the click is, not through ACT.
-const ACTOR = "agent-tower.actor";
 // The worker shown in a peek, so its row (not the pane behind) is the lit one.
 const PEEKED = "agent-tower.peeked";
 
@@ -723,16 +515,7 @@ export default class AgentTasks extends View {
     if (isToast()) return;
     if (props()?.menu) return this.initMenu();
     if (props()?.peekBar || props()?.paneHead) return this.initHead();
-    if (props()?.stage) return this.initStage(cx);
-    if (props()?.textHidden) return;
-    if (props()?.stageBar || props()?.viewBar) {
-      this.initEyeStart();
-      cx.spawn(async (cx) => {
-        this.config = await loadConfig();
-        cx.notify();
-      });
-      return;
-    }
+    if (props()?.textHidden || gone(props())) return;
     this.id = model.newId();
     this.config = model.DEFAULTS;
     // The area survives a restart (a layout switch, a reload): the docked list publishes it.
@@ -863,17 +646,15 @@ export default class AgentTasks extends View {
     // Only the docked list reads the inbox (a window comes and goes).
     if (!props()?.overlay) {
       this.watchInbox(cx);
-      this.startRecorder(cx);
       cx.timer.every(2000, (cx) => this.nameTick(cx));
     }
-    // Keys: "agent-tower.search" opens the search.
+    // Keys: "agent-tower.search" opens the search, "agent-tower.area-next" shows the next area.
     cx.spawn(async (cx) => {
       for (;;) {
         const c = await nextCommand();
         apart(() => {
-          if (c === "search" && (props()?.overlay || !sidebarHidden())) this.openSearch(cx);
-          // In the whole-window shape the stage takes the view and area keys.
-          else if (!props()?.overlay && !sidebarHidden()) this.viewKey(c);
+          if (c === "search") this.openSearch(cx);
+          else if (c === "area-next" && !props()?.overlay) nextArea();
         });
       }
     });
@@ -930,15 +711,6 @@ export default class AgentTasks extends View {
     }
     // The inbox lease goes at once, so the next copy takes the requests.
     if (this.inboxKeeper?.held()) await this.inboxKeeper.release();
-    // The recorder: write what is pending and let the next copy take over at once.
-    if (this.holdsRecorder()) {
-      // The last line before a restart or a quit: use.md's time stops here, not at the line before.
-      await logUse("beat", null, null, null);
-      await this.flushRecord(true).catch(() => null);
-      await this.recKeeper.release();
-    }
-    // use.md with the last beat line in it.
-    if (!props()?.overlay && !props()?.stage && useSummaryAt) await writeUseSummary().catch(() => null);
     if (!this.pending?.length) return;
     const terms = terminals();
     const spaceList = spaces();
@@ -1042,9 +814,9 @@ export default class AgentTasks extends View {
     });
   }
 
-  // What adopt.js reads and how it labels (tower-adopt through the inbox, and the row menu's "Make a task").
+  // What adopt.js reads and how it labels (the row menu's "Make a task").
   adoptEnv() {
-    return { terms: terminals(), spaces: spaces(), agents: agents(), config: this.config, now: Date.now(), changes: this.changes, home: home(),
+    return { terms: terminals(), spaces: spaces(), agents: agents(), config: this.config, home: home(),
       label: (a, pairs) => hc(["label", a, ...pairs]) };
   }
 
@@ -1348,8 +1120,8 @@ export default class AgentTasks extends View {
   // environment; its terminal is then labelled tower.eye=1 tower.area=<area>. Only from Start.
   startEye(cx, area = this.shownArea()?.id, reply = null) {
     if (!area || this.eyeStarting(area) || model.eyeOff(this.config ?? liveConfig, area)) return reply?.({ ok: false, why: "it is starting already, or the area has no Eye" });
-    const key = eyeKey(area);
-    const own = EYE_PER_AREA ? area : null;
+    const key = area;
+    const own = area;
     const mine = Date.now();
     this.starting.set(`Eye:${key}`, mine);
     markEyeStarting(key, true);
@@ -1359,8 +1131,8 @@ export default class AgentTasks extends View {
       const agent = model.eyeAgentOf(this.config, own);
       // A folder of its own (per area: the tower folder's eye/<area>), unless the settings name one.
       const dir = towerDir();
-      const folder = (own ? model.eyeFolder(this.config, own, dir) : this.config.eye.folder ?? `${dir}/eye`).replace(/^~(?=\/|$)/, home());
-      const name = own ? `Eye · ${model.areaLabel(this.config, own)}` : "Eye";
+      const folder = model.eyeFolder(this.config, own, dir).replace(/^~(?=\/|$)/, home());
+      const name = `Eye · ${model.areaLabel(this.config, own)}`;
       await exec("mkdir", ["-p", folder]).catch(() => null);
       // The start command and the settings go in its environment, not in the message you read.
       const argv = model.withEnv({
@@ -1529,11 +1301,6 @@ export default class AgentTasks extends View {
         at = d?.code === 0 ? Number(d.stdout.trim()) * 1000 : now;
       }
       await drop();
-      // tower-adopt: existing spaces and agents made tasks (adopt.js), answered in the outbox.
-      if (req?.adopt) {
-        answer(await adopt.runAdopt(req.adopt, this.adoptEnv()));
-        continue;
-      }
       if (req?.projects) {
         Promise.resolve(this.projectRequest(req.projects, req.by ?? null, now - at)).then(answer, (e) => answer({ ok: false, why: String(e?.message ?? e) }));
         continue;
@@ -1775,9 +1542,9 @@ export default class AgentTasks extends View {
     else if (request.action === "close") this.closeItem(request, cx);
     else if (request.action === "adopt") {
       cx.spawn(async (cx) => {
-        const a = await adopt.runAdopt({ space: request.space, apply: true }, this.adoptEnv());
+        const a = await adopt.makeTask(request.space, this.adoptEnv());
         const name = spaces().find((x) => x.id === request.space)?.name ?? "The space";
-        notify(a.ok ? { title: `${name} is a task now`, level: "success" } : { title: `${name} is not a task yet`, body: a.why ?? a.text, level: "error" });
+        notify(a.ok ? { title: `${name} is a task now`, level: "success" } : { title: `${name} is not a task yet`, body: a.why, level: "error" });
         cx.notify();
       });
     }
@@ -1841,10 +1608,6 @@ export default class AgentTasks extends View {
     if (!props()?.overlay) setShared(AREA, to);
   }
 
-  signal() {
-    return shared(DONE_SIGNAL) ?? this.config.doneSignal ?? "dot";
-  }
-
   // "2 need you · 3 done in Personal", then the newest three and "+N more" (Herdr's word: Done).
   newsTip(label, count, done, now) {
     const head = [count > 0 ? `${count} need${count === 1 ? "s" : ""} you` : null, done.length ? `${done.length} done` : null]
@@ -1855,16 +1618,15 @@ export default class AgentTasks extends View {
   }
 
   // Herdr's flat header: the areas as plain words; on an area you are not looking at, the red
-  // count of what needs you and, by the chosen signal, a done dot (still, or breathing while the
-  // newest finish is fresh and nothing there is red). A right-click picks the signal.
+  // count of what needs you and a done dot for what finished there unseen. A right-click opens the
+  // area's menu.
   topRow(t, needCounts, news, now) {
     const areas = this.config.areas;
     const shown = this.shownArea()?.id;
-    const signal = this.signal();
     // Each word keeps a slot for its badge and dot so it never moves, while the words fit beside
     // the icons (an estimate: 6.5px a character at 11.5px); crowded (three areas at 268px), a slot
     // is only as wide as what it shows, so the words stay readable.
-    const icons = (this.eye || !this.eyeAllowed() ? 0 : 1) + (viewSwitch() === "menu" ? 1 : 0) + 2 + (props()?.overlay ? 1 : 0);
+    const icons = (this.eye || !this.eyeAllowed() ? 0 : 1) + 2 + (props()?.overlay ? 1 : 0);
     const room = (Number.isFinite(this.listWidthNow) ? this.listWidthNow : 320) - 26 - icons * 28 - 8;
     const crowded = areas.reduce((w, a) => w + 6.5 * [...a.label].length + 26 + 6, 0) > room;
     // What the words need with only the badges they show; more than the room: a line of their own
@@ -1874,10 +1636,9 @@ export default class AgentTasks extends View {
     const word = (a) => {
       const on = a.id === shown;
       const count = on ? 0 : needCounts.get(a.id) ?? 0;
-      const allDone = on || (signal !== "dot" && signal !== "pulse") ? [] : news.get(a.id) ?? [];
+      const allDone = on ? [] : news.get(a.id) ?? [];
       // Crowded, a count speaks for the area and the dot gives way to it.
       const done = crowded && count > 0 ? [] : allDone;
-      const fresh = signal === "pulse" && done.length > 0 && count === 0 && now - model.changedAt(done[0], this.changes) < model.PULSE_MS;
       return control(
         h_flex().id(`at-area-${a.id}`).h(28).flex_none().gap(5).items_center().text_size(11.5).font_medium()
           .text_color(on ? t.foreground : t.dim)
@@ -1891,11 +1652,10 @@ export default class AgentTasks extends View {
             .when(count > 0, (el) => el.child(
               h_flex().h(14).min_w(14).px(4).items_center().justify_center().rounded(4).bg(t.blocked + "26")
                 .text_size(10.5).font_bold().text_color(t.blocked).child(String(count))))
-            // Herdr's done dot, never a number; the same element whether it breathes or not.
-            .when(done.length > 0, (el) => el.child(div().id(`at-area-done-${a.id}`).size(7).flex_none().rounded(4).bg(t.done)
-              .when(fresh, (el) => el.loop("opacity", { from: 0.35, to: 1, period: 1600 }))))),
+            // Herdr's done dot, never a number.
+            .when(done.length > 0, (el) => el.child(div().id(`at-area-done-${a.id}`).size(7).flex_none().rounded(4).bg(t.done)))),
         (cx) => {
-          goArea(a.id, "click");
+          goArea(a.id);
           this.switchArea(a.id);
           cx.notify();
         },
@@ -1928,54 +1688,17 @@ export default class AgentTasks extends View {
           .hover((s) => s.bg(t.hover).text_color(t.foreground))
           .tooltip("Start the Eye")
           .child(svg("mods/agent-tower/eye.svg").size(14)), (cx) => this.startEye(cx))))
-      // Views switch "menu": the shown view's icon; a click lists the views and the shape.
-      .when(!props()?.overlay && viewSwitch() === "menu", (el) => el.child(iconButton(t, "at-views", null, (cx, press) => this.openViewMenu(cx, press),
-        "Views", false, viewIcon(VIEWS.find((x) => x.id === viewNow().view)?.icon ?? "view-list"))))
       .child(iconButton(t, "at-find", "search", (cx) => (this.searching ? this.closeSearch(cx) : this.openSearch(cx)), "Search tasks, agents and machines in every area (Ctrl-S /)", this.searching))
       .child(iconButton(t, "at-new", "plus", (cx) => (this.composing ? !model.held(this.busy) && this.closeComposer(cx) : this.openComposer(cx)),
         this.eye ? "Tell the Eye, start a task or a space" : "New task or space", this.composing))
       .when(Boolean(props()?.overlay), (el) => el.child(iconButton(t, "at-close", "x", () => this.dismiss(), "Close (Esc)")));
   }
 
-  // Line: one footer line per other area with news; a click opens the one item, or the area.
-  doneLine(t, areaId, list, now) {
-    const label = this.config.areas.find((a) => a.id === areaId)?.label ?? areaId;
-    const one = list.length === 1 ? list[0] : null;
-    const tip = [...this.newsTip(label, 0, list, now).split("\n").slice(1), one ? "Open it" : `Go to ${label}`].join("\n");
-    return h_flex().id(`at-done-${areaId}`).h(26).flex_none().px(8).gap(7).items_center().rounded(6).text_size(11).cursor_pointer()
-      .hover((s) => s.bg(t.hover))
-      .tooltip(tip)
-      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-      .on_click((_e, cx) => {
-        cx.stop_propagation();
-        if (one) {
-          this.enterRow(one, "done");
-        } else {
-          goArea(areaId, "click");
-          this.switchArea(areaId);
-        }
-        cx.notify();
-      })
-      .child(div().flex_none().text_color(t.dim).child(label))
-      .child(div().flex_none().text_color(t.dim).child("·"))
-      .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(one ? model.titleOf(one) : `${list.length} done`))
-      .child(div().w(28).flex_none().text_right().text_color(t.dim).child(model.duration(now - model.changedAt(list[0], this.changes))))
-      .child(markSlot(t, "done"));
-  }
-
   // Whether the shown area's Eye is starting (another area's start doesn't count).
   eyeStarting(area = this.shownArea()?.id) {
-    const key = eyeKey(area);
+    const key = area;
     return this.pending.some((p) => p.eye === key) || model.held(this.starting.get(`Eye:${key}`))
       || Date.now() - (shared(EYE_STARTING)?.[key] ?? 0) < START_GIVE_UP_MS;
-  }
-
-  // What starting an Eye needs in a copy other than the list (the stage, the bar alone).
-  initEyeStart() {
-    this.pending ??= [];
-    this.starting ??= new Map();
-    this.skillAt ??= new Map();
-    this.reach ??= [];
   }
 
   // Whether the shown area may have an Eye (its settings may say eye: false).
@@ -2248,17 +1971,9 @@ export default class AgentTasks extends View {
     openOverlay({ mod: "agent-tower", kind: "popup", width: 230, height: 10 + 2 * 31, props: { menu: true, agentActs: address, name, eye, from: this.id } });
   }
 
-  // Right-click on the area row (choice 4): the area's menu (a new task here, its views, then
-  // the settings), or the settings straight away.
+  // Right-click on the area row: the area's menu (a new task here).
   openAreaMenu(area = shared(AREA)) {
-    if (choice("areaMenu") === "settings") return this.openSwitches();
-    const views = viewsOf(area).map((x) => x.id);
-    openOverlay({ mod: "agent-tower", kind: "popup", width: 240, height: 10 + (views.length + 2) * 31 + 18, props: { menu: true, areaActs: area, views, from: this.id } });
-  }
-
-  openSwitches() {
-    const rows = SWITCHES.reduce((n, sw) => n + sw.ids.length, 0);
-    openOverlay({ mod: "agent-tower", kind: "popup", width: 260, height: SWITCHES.length * SWITCH_HEAD + rows * SWITCH_ROW + 12, props: { menu: true, signal: true } });
+    openOverlay({ mod: "agent-tower", kind: "popup", width: 240, height: 10 + 31, props: { menu: true, areaActs: area, from: this.id } });
   }
 
   // Herdr's group label; a click folds it. A fixed gap above, whatever row came before.
@@ -2399,19 +2114,10 @@ export default class AgentTasks extends View {
     return f.compact ? { glyph: f.machine, tip: f.machine, id: `at-mg-${name}` } : f.machine;
   }
 
-  rowMark() {
-    return model.ROW_MARKS.includes(shared(ROW_MARK)) ? shared(ROW_MARK) : model.ROW_MARKS[0];
-  }
-
-  // What stands at the left of a task row (ROW_MARK): its state as Herdr marks it, or how many
-  // agents run in it, tinted by its state. The space's letter said nothing about the task.
+  // What stands at the left of a task row: its state as Herdr marks it. The space's letter said
+  // nothing about the task.
   leadIcon(t, item, mark) {
-    return rowMark(t, item, mark, this.rowMark());
-  }
-
-  // The mark at the right of a task row: none when the state already stands at the left.
-  rightMark(mark) {
-    return this.rowMark() === "state" ? undefined : mark;
+    return rowMark(t, mark);
   }
 
   // The machines a task runs on other than where the area lives: "mac", or "mac +1".
@@ -2450,7 +2156,6 @@ export default class AgentTasks extends View {
   // space that address shows (its pane's space, else the space on screen: a peek stays here).
   select(item, clickedTo) {
     const value = model.selectionOf(item, this.wordCtx);
-    if (value?.key !== (shared(SELECTED) ?? null)?.key && shared(MOMENT)) setShared(MOMENT, null);
     if (JSON.stringify(value) !== JSON.stringify(shared(SELECTED) ?? null)) setShared(SELECTED, value);
     if (clickedTo !== undefined) {
       // A search result from another area shows that area, so Details follows.
@@ -2515,7 +2220,7 @@ export default class AgentTasks extends View {
           .when(Boolean(note), (el) => el.child(div().min_w(0).max_w(90).flex_shrink(20).truncate().text_color(t.dim).child(`· ${note}`))))
       .when(!renaming, (el) => el.children(this.slots(t, view, machineLabel ? { glyph: machineLabel, tip: item.machines.map((x) => x ?? here()).join(", "), id: `at-mg-${item.key}`, quiet: !this.tipFor(item.key) } : null,
         members ? this.fold(t, item.key, open, members, urgent, false) : null,
-        this.ageOf(t, item, view, mark === "stale"), this.rightMark(mark))));
+        this.ageOf(t, item, view, mark === "stale"), undefined)));
     // No tooltip: it covered the next row's wait line; the row names the machines, Details the rest.
     const row = v_flex().id(`at-item-${item.key}`).px(8).py(compact ? 2 : 5).flex_none().rounded(8).cursor_pointer()
       .when(selected, (el) => el.bg(t.selected))
@@ -2530,10 +2235,8 @@ export default class AgentTasks extends View {
       })
       // A task row selects its task and opens its lead; its lead and
       // worker rows open their own. Folding is the chevron's alone.
-      .on_click((e, cx) => {
+      .on_click((_e, cx) => {
         cx.stop_propagation();
-        // Choice 5: a double-click renames, or is a click like any other.
-        if (e.click_count >= 2 && choice("doubleClick") === "rename") return this.beginRename(item.key, cx);
         this.enterRow(item, groupId);
         // The first click shows Details too, where the layout has it hidden.
         if (find(layout(), "tower-detail")?.hidden) run("layout.show", { id: "tower-detail" });
@@ -2654,7 +2357,7 @@ export default class AgentTasks extends View {
           this.toggle(e.key, open);
           cx.notify();
         }),
-        this.ageOf(t, newest, view, mark === "stale"), this.rightMark(mark)));
+        this.ageOf(t, newest, view, mark === "stale"), undefined));
     if (!open) return [row];
     return [row, ...e.members.map((m, i) => {
       const at = this.ageOf(t, m, view, marks[i] === "stale");
@@ -2734,7 +2437,7 @@ export default class AgentTasks extends View {
       .child(h_flex().size(18).flex_none().items_center().justify_center().child(statusMark(t, "working")))
       .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(p.words))
       .child(div().flex_none().text_size(11).text_color(t.dim).child("Starting…"))
-      .child(markSlot(t, this.rightMark("working")));
+      .child(markSlot(t, undefined));
   }
 
   selectSpace(space) {
@@ -2803,7 +2506,7 @@ export default class AgentTasks extends View {
   }
 
   // Herdr's machine line, only for machines this area uses and only while one is not connected.
-  machineLines(t, onArea, rail, before = []) {
+  machineLines(t, onArea, rail) {
     const lines = this.reach.filter((m) => m.name && (!m.reachable || this.reconnecting[m.name]) && onArea(m.name)).map((m) => {
       const machine = this.listedMachines.find((k) => k.name === m.name) ?? this.reconnecting[m.name]?.machine;
       const repair = this.reconnecting[m.name];
@@ -2840,8 +2543,8 @@ export default class AgentTasks extends View {
           .child(model.held(repair?.busy, 10 * 60000) ? "Connecting…" : "Connect")))
         .child(div().size(6).rounded(3).flex_none().bg(t.dim));
     });
-    if (!lines.length && !before.length) return null;
-    return v_flex().flex_none().py(4).border_t(1).border_color(t.border).when(rail, (el) => el.items_center()).px(rail ? 0 : 8).children([...before, ...lines]);
+    if (!lines.length) return null;
+    return v_flex().flex_none().py(4).border_t(1).border_color(t.border).when(rail, (el) => el.items_center()).px(rail ? 0 : 8).children(lines);
   }
 
   // The rail: one 26px cell per row, the mark as a badge, the title in the tooltip.
@@ -2886,7 +2589,7 @@ export default class AgentTasks extends View {
         const tip = e.dup ? `${e.title} ×${e.members.length}` : model.titleOf(item);
         // The item keeps its tile; a wait shows as the same red badge as the Eye's.
         // The rail has no lead row to open: a click selects the task and opens its lead.
-        cells.push(this.railCell(t, `at-rail-${e.key}`, this.leadIcon(t, item, mark), this.rightMark(mark), tip, () => {
+        cells.push(this.railCell(t, `at-rail-${e.key}`, this.leadIcon(t, item, mark), undefined, tip, () => {
           this.enterRow(item, g.id);
         }, (cx) => this.openItemMenu(e.dup ? e.members : [item], `at-rail-${e.key}`, cx)));
       }
@@ -2902,11 +2605,10 @@ export default class AgentTasks extends View {
     return cells;
   }
 
-  // The list and the stage are timed for the perf log (the stage's count leaves out its view's,
-  // which is logged under the view's own name); the small copies are not.
+  // The list is timed for the perf log; the small copies are not.
   render(cx) {
     const p = props();
-    const kind = p?.stage ? "stage" : p?.menu || p?.peekBar || p?.paneHead || p?.stageBar || p?.viewBar || p?.textHidden || isToast() ? null : "list";
+    const kind = p?.menu || p?.peekBar || p?.paneHead || gone(p) || p?.textHidden || isToast() ? null : "list";
     return inFrame(kind ?? "other", () => (kind ? timedRender(kind, () => this.draw(cx)) : this.draw(cx)));
   }
 
@@ -2932,17 +2634,19 @@ export default class AgentTasks extends View {
     if (props()?.menu) return this.renderMenu(t);
     if (props()?.peekBar) return this.renderPeekBar(t);
     if (props()?.paneHead) return this.renderPaneHead(t);
-    if (props()?.stage) return this.renderStage(t, cx);
-    if (props()?.stageBar) return this.stageBar(t);
+    if (gone(props())) return div().size_full().bg(t.background);
     if (props()?.textHidden) return div().size_full().flex().items_center().justify_center().bg(t.background).text_color(t.dim).child("Text hidden");
-    if (props()?.viewBar) return this.viewRow(t);
     this.takeRequest(cx);
     mark();
     if (!props()?.overlay) {
-      // A new copy (Herdr's start, a layout switch) puts the shown view and shape in place once.
+      // A layout file from before the views were cut: its bar above the centre hides, its centre
+      // shows the terminals, not the stage; once per copy (Herdr's start, a layout switch).
       if (!this.placed) {
         this.placed = true;
-        applyShape(viewNow().view, viewNow().shape);
+        if (find(layout(), "tower-viewbar") && !find(layout(), "tower-viewbar").hidden) run("layout.hide", { id: "tower-viewbar" });
+        const stack = find(layout(), "work-view");
+        if (stack && stack.active === "tower-stage" && find(stack, "main")) run("layout.select", { stack: "work-view", child: "main" });
+        if (find(layout(), "sidebar")?.hidden) run("layout.show", { id: "sidebar" });
       }
       // Folds and opened rows, as they are now, for the next copy.
       const folds = JSON.stringify({ folded: [...this.folded], opened: [...this.opened], earlierShown: true });
@@ -2950,12 +2654,9 @@ export default class AgentTasks extends View {
         this.savedFolds = folds;
         setShared(FOLDS, JSON.parse(folds));
       }
-      // Views switch "bar": the layout's bar above the centre shows; otherwise it stays hidden.
-      const bar = find(layout(), "tower-viewbar");
-      if (bar && Boolean(bar.hidden) !== (viewSwitch() !== "bar")) run(viewSwitch() === "bar" ? "layout.show" : "layout.hide", { id: "tower-viewbar" });
       this.nameKeptTabs();
       this.noteLayout();
-      // The shared area is the one shown: a view or a search result in another area moves it.
+      // The shared area is the one shown: a search result or a toast in another area moves it.
       const want = shared(AREA);
       if (want && want !== this.area && this.config.areas.some((a) => a.id === want)) this.switchArea(want);
     }
@@ -2972,8 +2673,7 @@ export default class AgentTasks extends View {
       if (b || now - this.born.at >= 60000) this.born = null;
       if (b) this.label(cx, b.address, adopt.birthLabels(b.space, this.shownArea().id), "The new space could not become a task");
     }
-    // Changes tracked now too (the tick's notify is not allowed here); this copy's recorder takes
-    // them from the model below.
+    // Changes tracked now too (the tick's notify is not allowed here).
     this.track(terms, now, null);
     mark();
     const seen = sharedOr(SEEN) ?? {};
@@ -2985,14 +2685,14 @@ export default class AgentTasks extends View {
 
     const config = this.config;
     // The shown area's Eye (no Eye is ever a work item): its own row, chip, rail cell and start.
-    this.eye = model.findEye(terms, EYE_PER_AREA ? this.shownArea()?.id : null, config);
+    this.eye = model.findEye(terms, this.shownArea()?.id, config);
     this.eyeAddresses = new Set(terms.filter((x) => model.isEye(x)).map((x) => x.address));
     // A starting Eye with no agent yet: draw again when its 20 s are up (no event would).
     if (this.eye && model.eyeAgent(this.eye, now, this.changes) === "starting" && this.eyeRecheck !== this.eye.address) {
       this.eyeRecheck = this.eye.address;
       cx.timer.after(model.NO_AGENT_MS + 500, (cx) => cx.notify());
     }
-    // The one model every view draws from (model.taskModel).
+    // The one model the list draws from (model.taskModel).
     const m = modelOnce({ terms, listed, spaces: spaceList, config, changes: this.changes, changesVersion: this.changesVersion, seen, now,
       titles: sharedOr(TITLES) ?? {}, reach: this.reach, eye: this.eye }, (this.modelMemo ??= {}), "bookkeeping");
     const allItems = m.all;
@@ -3009,7 +2709,7 @@ export default class AgentTasks extends View {
     const areaOfItem = (item) => item.area;
     const needCounts = model.areaNeeds(workList, areaOfItem);
     // A waiting Eye adds 1 to its area's red count.
-    if (EYE_PER_AREA) for (const [a, n] of model.eyeNeeds(terms, config, listed)) needCounts.set(a, (needCounts.get(a) ?? 0) + n);
+    for (const [a, n] of model.eyeNeeds(terms, config, listed)) needCounts.set(a, (needCounts.get(a) ?? 0) + n);
 
     const shownArea = this.shownArea();
     const area = shownArea?.id;
@@ -3063,20 +2763,12 @@ export default class AgentTasks extends View {
       this.arrive(allItems);
       this.takeAct(allItems, cx);
       this.toastWaits(m.items);
-      this.composeFromButton(area, cx);
+      this.composeFromMenu(cx);
       if (shared(COMPOSE_CLOSE)) {
         setShared(COMPOSE_CLOSE, null);
         if (this.composing) this.closeComposer(cx);
       }
-      // Ctrl-S / pressed while the list was hidden: its search opens now it shows.
-      if (shared(SEARCH_OPEN)) {
-        const at = shared(SEARCH_OPEN);
-        setShared(SEARCH_OPEN, null);
-        if (Date.now() - at < 10000) this.openSearch(cx);
-      }
     }
-    mark();
-    this.recordTick(terms, m.all, now, this.reach, view.focusedAgent, cx);
     mark("groups");
 
     // An area with projects: Pinned and Needs you at the top, then each project's row with its tasks
@@ -3204,8 +2896,7 @@ export default class AgentTasks extends View {
     if (shells.length && shells.length < 3 && !found) rows.push(div().h(10).flex_none(), ...shells.map((s) => this.shellRow(t, s, view)));
     mark("drawing");
 
-    // The selected row stays in view when the selection changes or the card beside it resizes
-    // (tower-stack sizes its card to its content).
+    // The selected row stays in view when the selection changes or the card beside it resizes.
     const scrollFor = `${view.selectedKey}|${find(layout(), "tower-detail")?.size?.px ?? ""}`;
     // An open Earlier has its own scroll area under its header, which stays put while it scrolls;
     // what comes before it scrolls apart, at most a little over half the height.
@@ -3216,24 +2907,15 @@ export default class AgentTasks extends View {
     }
     this.scrolledFor = scrollFor;
 
-    const doneLines = this.signal() === "line"
-      ? this.config.areas.filter((a) => news.has(a.id)).map((a) => this.doneLine(t, a.id, news.get(a.id), now))
-      : [];
-    // Views switch "bottom": a row at the foot of the list, far from the area words.
-    const bottom = !props()?.overlay && viewSwitch() === "bottom"
-      ? v_flex().flex_none().when(Boolean(this.recipeChips(t)), (el) => el.child(div().pt(6).border_t(1).border_color(t.border).child(this.recipeChips(t)))).child(this.viewRow(t, true))
-      : null;
     mark();
-    const down = this.machineLines(t, onArea, false, doneLines);
+    const down = this.machineLines(t, onArea, false);
     mark();
     return root
       // The Eye covers every area: its row sits above the area row, the composer under the plus.
       .when(Boolean(this.eye), (el) => el.child(div().flex_none().pl(8).pr(14).pb(4).child(this.eyeRow(t, view))))
       .child(this.topRow(t, needCounts, news, now))
-      .when(!props()?.overlay && viewSwitch() === "menu" && Boolean(this.recipeChips(t)), (el) => el.child(this.recipeChips(t)))
       .when(this.composing, (el) => el.child(this.composer(t, area, listed)))
       .when(this.searching, (el) => el.child(this.searchRow(t)))
-      .when(!props()?.overlay && viewSwitch() === "menu" && Boolean(this.backChip(t)), (el) => el.child(h_flex().flex_none().px(16).pb(4).child(this.backChip(t))))
       .when(!apart, (el) => el.child(v_flex().id("at-list").flex_1().min_h(0).pl(8).pr(14).pb(8).overflow_y_scrollbar().mode("always").track_scroll(this.scroll)
         .on_scroll_wheel((_e, cx) => this.quietTips(cx))
         .when(!items.length && !pending.length && !this.composing && !blocks.length, (el) => el.child(div().px(8).pt(4).pb(4).text_size(12).text_color(t.dim)
@@ -3247,225 +2929,14 @@ export default class AgentTasks extends View {
         .child(v_flex().id("at-earlier").flex_1().min_h(0).pl(8).pr(14).pb(8).overflow_y_scrollbar().mode("always").track_scroll(this.scrollEarlier)
           .on_scroll_wheel((_e, cx) => this.quietTips(cx))
           .children(rows.slice(earlierAt + 1))))
-      .when(Boolean(bottom), (el) => el.child(bottom))
       .when(Boolean(down), (el) => el.child(down));
   }
 
-  // ── The recorder (needs-timeline.md): the files under <tower folder>/timeline. ──
-
-  // The recorder's lease: model.leaseKeeper on <tower folder>/recorder.lease (no redraw), renewed
-  // every 20 s and free after 45 s, looked at every 20 s by each docked list (the only copies that
-  // record: see recordNow). A copy that takes it reads the record again first (another copy wrote it
-  // meanwhile), then starts with the old holder's last renewal as its sign of life: a takeover after
-  // a reload leaves at most about a minute unrecorded and draws no false "Herdr was closed" band.
-  startRecorder(cx) {
-    this.rec = null;
-    this.recReady = false;
-    this.recDirty = false;
-    this.screensDirty = false;
-    this.flushing = null;
-    this.recKeeper = model.leaseKeeper({ path: `${towerDir()}/recorder.lease`, id: this.id, read: (p) => readTextFile(p), write: writeTextFile,
-      ms: model.REC_LEASE_MS });
-    // Every 20 s: the holder renews (a write, no read); a copy without it looks whether it is free.
-    // Held and loaded, or loading for under a minute: only renew. Held with a load that never ended
-    // (cut off): taken again, which loads again.
-    const tick = () => {
-      if (this.recKeeper.held() && (this.recReady || model.held(this.recLoading, 60000))) {
-        this.recKeeper.take();
-        return;
-      }
-      this.recKeeper.take().then(async (ok) => {
-        if (!ok || model.held(this.recLoading, 60000)) return;
-        // Taken back: nothing goes into the old record while the files are read again.
-        const mine = (this.recLoading = Date.now());
-        this.recReady = false;
-        await this.loadRecord();
-        if (this.recLoading !== mine) return;
-        this.recLoading = null;
-        this.recReady = true;
-        cx.notify();
-      });
-    };
-    cx.spawn(async () => {
-      await exec("mkdir", ["-p", recDir()]).catch(() => null);
-      tick();
-    });
-    cx.timer.every(model.REC_LEASE_RENEW_MS, tick);
-    cx.timer.every(5000, () => {
-      this.flushRecord(false).catch(() => null);
-    });
-    // The long past: once an hour, and soon after a start.
-    cx.timer.after(90000, () => this.movePast());
-    cx.timer.every(3600000, () => this.movePast());
-  }
-
-  // The record as the files hold it now (events, screens, the newer beat), before recording.
-  async loadRecord() {
-    this.recText = null;
-    this.screens = {};
-    this.screensText = null;
-    this.started = false;
-    this.recordedAll = null;
-    {
-      const [ev, sc, beat] = await Promise.all([readRecorderFile(`${recDir()}/events.json`), readRecorderFile(`${recDir()}/screens.json`),
-        readTextFile(`${recDir()}/beat.json`).catch(() => null)]);
-      this.beatText = beat;
-      this.recText = ev.text;
-      this.screensText = sc.text;
-      try {
-        this.rec = ev.text ?? ev.big ? JSON.parse(ev.text ?? ev.big) : model.newRecord();
-      } catch {
-        this.rec = model.newRecord();
-      }
-      try {
-        this.screens = sc.text ?? sc.big ? JSON.parse(sc.text ?? sc.big) : {};
-      } catch {
-        this.screens = {};
-      }
-      // Gaps written before they were joined (or by another writer): joined, and written so at the next flush.
-      const joined = Array.isArray(this.rec.gaps) ? model.joinGaps(this.rec.gaps) : this.rec.gaps;
-      if (joined !== this.rec.gaps) {
-        this.rec.gaps = joined;
-        this.recDirty = true;
-      }
-      // The last beat may be newer than events.json's (written on its own while nothing changed).
-      try {
-        this.rec.beat = Math.max(this.rec.beat ?? 0, Number(JSON.parse(beat ?? "null")?.beat) || 0);
-      } catch {}
-      // A file found over the limit is written anew, trimmed, at the next flush.
-      if (ev.big != null) {
-        this.recDirty = true;
-        this.recBig = true;
-      }
-      if (sc.big != null) {
-        this.screensDirty = true;
-        this.screensBig = true;
-      }
-    }
-  }
-
-  // A recorder JSON file: {value, text}, text being what a write must expect (null when absent or
-  // moved aside for being over 1 MiB); fresh() when there is none or it does not parse.
-  async readJson(path, fresh) {
-    const got = await readRecorderFile(path);
-    let value = null;
-    try {
-      value = got.text ?? got.big ? JSON.parse(got.text ?? got.big) : null;
-    } catch {}
-    return { value: value ?? fresh(), text: got.text };
-  }
-
-  // Writes what readJson read (throws when someone else changed it): the text written.
-  async writeJson(path, value, expected) {
-    const text = JSON.stringify(value);
-    await writeTextFile(path, text, expected);
-    return text;
-  }
-
-  // The long past (timeline-long.md): what events.json holds past 2 days moves into the task files,
-  // which are thinned by age; tasks end and, 90 days later, fold into ended.json; the folder keeps
-  // its budget. Only the lease holder; a failure leaves events.json as it was, to try next hour.
-  async movePast() {
-    if (!this.liveKeys || model.held(this.moving) || !this.holdsRecorder()) return;
-    const mine = (this.moving = Date.now());
-    const dir = recDir();
-    try {
-      const now = Date.now();
-      await exec("mkdir", ["-p", `${dir}/tasks`]);
-      const part = model.takeOlder(this.rec, now);
-      const idx = await this.readJson(`${dir}/index.json`, model.newIndex);
-      const end = await this.readJson(`${dir}/ended.json`, model.newEnded);
-      const index = idx.value;
-      const ended = end.value;
-      // Written again only when something in them changed.
-      const indexWas = JSON.stringify({ ...index, at: 0 });
-      const endedWas = JSON.stringify(ended);
-      index.gaps = model.mergeGaps([...index.gaps, ...part.gaps]);
-      const parts = new Map(part.tasks.map((t) => [t.key, t]));
-      // Timeline's rebuilt pasts go into the task files too (backfill.json drops them after 7 days).
-      const fill = (await this.readJson(`${dir}/backfill.json`, () => ({}))).value;
-      // A file is written for new events or rebuilt pasts, or for its daily thinning (a few a pass).
-      // An end is the index's: the file gets it at its next write.
-      model.settleEnds(index, this.liveKeys, now);
-      const touch = new Set([...parts.keys(), ...model.rebuiltTasks(fill, this.rec, index), ...model.thinDue(index, now)]);
-      const save = async (key, change) => {
-        const path = `${dir}/${index.tasks[key]?.file ?? model.taskFileName(key)}`;
-        const got = await this.readJson(path, () => null);
-        const file = change(got.value);
-        if (!file) return delete index.tasks[key];
-        const text = await this.writeJson(path, file, got.text);
-        index.tasks[key] = model.indexEntry(file, model.utf8Bytes(text), now);
-      };
-      for (const key of touch) {
-        await save(key, (file) => {
-          const f = parts.has(key) ? model.addToTaskFile(file, parts.get(key)) : file;
-          if (!f) return null;
-          model.addRebuilt(f, fill);
-          f.ended = index.tasks[key] ? index.tasks[key].ended : this.liveKeys.has(key) ? null : now;
-          model.thinTaskFile(f, now);
-          model.fitTaskFile(f, now);
-          return f;
-        });
-      }
-      // 90 days after it ended, a task is one line in ended.json; its file goes.
-      const fold = async (key) => {
-        const e = index.tasks[key];
-        const path = `${dir}/${e.file}`;
-        const got = await this.readJson(path, () => null);
-        // Its end is the index's (a file gets its end only at its next write).
-        if (got.value) ended.tasks[key] = model.taskSummary({ ...got.value, ended: e.ended ?? got.value.ended });
-        await exec("rm", ["-f", path]);
-        delete index.tasks[key];
-      };
-      for (const [key, e] of Object.entries(index.tasks)) if (e.ended != null && now - e.ended >= model.ENDED_KEEP_MS) await fold(key);
-      model.pruneEnded(ended, now);
-      // The folder's budget, in the design's order, measured again after each step.
-      const du = await exec("du", ["-sk", dir]).catch(() => null);
-      let total = Number(du?.stdout?.split(/\s/)[0] ?? 0) * 1024;
-      if (total > model.FOLDER_BUDGET) {
-        for (const st of model.budgetSteps(index)) {
-          if (total <= model.FOLDER_BUDGET) break;
-          const before = index.tasks[st.key]?.bytes ?? 0;
-          if (!index.tasks[st.key]) continue;
-          if (st.step === "fold") await fold(st.key);
-          else await save(st.key, (f) => f && (st.step === "looks" ? model.dropOldLooks(f, now) : model.coarsenTask(f, now)));
-          total -= before - (index.tasks[st.key]?.bytes ?? 0);
-        }
-        logTrim("tasks", 1, "passed the 25 MB budget");
-      }
-      // index.json under the file limit: the tasks ended longest ago fold first.
-      for (const [key] of Object.entries(index.tasks).filter(([, e]) => e.ended != null).sort(([, x], [, y]) => x.ended - y.ended)) {
-        if (model.utf8Bytes(JSON.stringify(index)) <= model.REC_FILE_MAX) break;
-        await fold(key);
-      }
-      const changed = JSON.stringify({ ...index, at: 0 }) !== indexWas;
-      if (JSON.stringify(ended) !== endedWas) await this.writeJson(`${dir}/ended.json`, ended, end.text);
-      if (changed) {
-        index.at = now;
-        await this.writeJson(`${dir}/index.json`, index, idx.text);
-      }
-      this.rec.moved = part.cut;
-      this.recDirty = true;
-      setShared(RECORDED, now);
-    } catch (e) {
-      if (!this.moveFailed) console.log(`agent-tower: timeline: moving the past into ${dir}/tasks failed, events.json keeps it: ${e?.message ?? e}`);
-      this.moveFailed = true;
-    } finally {
-      if (this.moving === mine) this.moving = null;
-    }
-  }
-
-  // Whether this copy writes the record: it holds the lease and has read the record since taking it.
-  holdsRecorder() {
-    return Boolean(this.recKeeper?.held() && this.recReady && this.rec);
-  }
-
-  // Every second in each list copy, drawn or not: changes get their time, then the recorder's
-  // holder records.
+  // Every second in each list copy, drawn or not: changes get their time.
   trackTick(cx, redraw = true) {
     const now = Date.now();
     const terms = terminals();
-    this.recordNow(terms, now, this.track(terms, now, redraw ? cx : null), cx);
+    this.track(terms, now, redraw ? cx : null);
     this.findRestarts(cx, terms, now);
   }
 
@@ -3565,151 +3036,19 @@ export default class AgentTasks extends View {
       setShared(CHANGES_V, (this.changesSeenV = `${this.id}:${this.changesVersion}`));
     }
     this.changesOwed = false;
-    // A change another copy saw first is still news to this copy's recorder.
     const moved = tracked || changed;
     if (moved && cx) cx.notify();
     return moved;
   }
 
-  // The holder records from the tick, drawn or not: on a change, a new look, a terminal ending, and
-  // every 30 s (a label, a title). A tick over REC_GAP_MS after the last one (the computer slept)
-  // marks the time between as not recorded.
-  recordNow(terms, now, tracked, cx) {
-    if (!this.holdsRecorder()) return;
-    if (this.started && this.recTickAt && now - this.recTickAt > model.REC_GAP_MS) {
-      model.recordStart(this.rec, now, this.recTickAt);
-      this.recDirty = true;
-    }
-    this.recTickAt = now;
-    const agentList = agents();
-    const focus = agentList.find((a) => a.focused)?.address ?? focused()?.terminal ?? null;
-    const look = window()?.active ? focus : undefined;
-    let live = 0;
-    for (const t of terms) if (t.state === "live") live++;
-    if (this.started && !tracked && look === this.recordedLook && live === this.recLive && now - this.recModelAt < 30000) return;
-    this.recLive = live;
-    this.recModelAt = now;
-    const listed = new Map(agentList.map((a) => [a.address, a.status]));
-    const eye = model.findEye(terms, EYE_PER_AREA ? this.shownArea()?.id : null, this.config);
-    const m = modelOnce({ terms, listed, spaces: spaces(), config: this.config, changes: this.changes, changesVersion: this.changesVersion,
-      seen: sharedOr(SEEN) ?? {}, now, titles: sharedOr(TITLES) ?? {}, reach: this.reach, eye }, (this.modelMemo ??= {}));
-    this.recordTick(terms, m.all, now, this.reach, focus, cx);
-  }
-
-  recordTick(terms, all, now, reach, focus, cx) {
-    if (!this.holdsRecorder()) return;
-    if (!this.started) {
-      this.started = true;
-      model.recordStart(this.rec, now, this.recKeeper.otherAt());
-      this.recDirty = true;
-    }
-    // A look is focus inside an active window; Herdr in the background is no look.
-    const active = Boolean(window()?.active);
-    const look = active ? focus ?? null : undefined;
-    // For use.md's time on screen: when this window starts, gains or loses focus, and a beat
-    // every 10 minutes while it has it.
-    if (!this.useStarted) {
-      this.useStarted = true;
-      logUse("start", null, null, null);
-    }
-    if (active !== this.wasActive) {
-      this.wasActive = active;
-      this.lastBeat = now;
-      logUse("active", null, active, null);
-    } else if (active && now - (this.lastBeat ?? now) > model.USE_BEAT_MS) {
-      this.lastBeat = now;
-      logUse("beat", null, null, null);
-    }
-    // The model was reused (nothing it reads changed) and the look is the same: nothing to record.
-    if (all === this.recordedAll && look === this.recordedLook) return;
-    this.liveKeys = new Set(all.map((i) => i.key));
-    // Marked recorded only after the step: a step cut off (a draw's 50 ms) is taken again, and what
-    // it had pushed already is still written (owed).
-    const owed = this.recStepOwed === true;
-    this.recStepOwed = true;
-    const { dirty, toRead } = model.recordStep(this.rec, { terms, all, now, reach, look });
-    if (dirty || owed) this.recDirty = true;
-    this.recordedAll = all;
-    this.recordedLook = look;
-    this.recStepOwed = false;
-    for (const r of toRead) this.readScreen(r, cx);
-  }
-
-  readScreen({ a, at }, cx) {
-    cx.spawn(async () => {
-      const r = await hc(["read", a, "--lines", "18"]).catch(() => null);
-      if (r?.code !== 0 || !r.stdout) return;
-      this.screens[`${a}@${at}`] = r.stdout.slice(-model.SCREEN_MAX);
-      this.screensDirty = true;
-    });
-  }
-
-  async flushRecord(force) {
-    if (model.held(this.flushing) || !this.holdsRecorder()) return;
-    const now = Date.now();
-    // The beat: written with the record, and at a close, so a quit's gap starts at the quit. In
-    // between, the recorder lease's renewals are the sign of life (recordStart), so an idle record
-    // is not rewritten.
-    if (force) this.recDirty = true;
-    if (!this.recDirty && !this.screensDirty) return;
-    const mine = (this.flushing = Date.now());
-    try {
-      const news = Boolean(this.screensDirty || this.recDirty);
-      if (this.recDirty) {
-        this.recDirty = false;
-        this.rec.beat = now;
-        model.pruneRecord(this.rec, now);
-        // One stringify per flush; the bytes are counted only when they could be over.
-        let text = JSON.stringify(this.rec);
-        if (!model.fitsBytes(text, model.REC_FILE_MAX)) {
-          logTrim("events.json", model.fitRecord(this.rec), this.recBig ? "was over 1 MiB" : "grew too big");
-          text = JSON.stringify(this.rec);
-        }
-        const out = await writeMerged(`${recDir()}/events.json`, this.rec, this.recText, (theirs, mine) => {
-          const merged = model.mergeRecords(theirs, mine);
-          logTrim("events.json", model.fitRecord(merged), "grew too big");
-          return merged;
-        }, text);
-        this.rec = out.value;
-        this.recText = out.text;
-      }
-      if (this.screensDirty) {
-        this.screensDirty = false;
-        const all = Object.keys(this.screens).length;
-        this.screens = model.keepScreens(this.screens, now, this.rec);
-        if (this.screensBig) logTrim("screens.json", all - Object.keys(this.screens).length, "was over 1 MiB");
-        const out = await writeMerged(`${recDir()}/screens.json`, this.screens, this.screensText,
-          (theirs, mine) => model.keepScreens({ ...theirs, ...mine }, now, this.rec));
-        this.screens = out.value;
-        this.screensText = out.text;
-      }
-      // Timeline reads the files again only when there is something new in them.
-      if (news) setShared(RECORDED, now);
-    } catch {
-      // Both writes failed (another writer between our read and write): next tick tries again.
-      this.recDirty = true;
-    } finally {
-      if (this.flushing === mine) this.flushing = null;
-    }
-  }
-
-  // A switch between the sidebar layouts (tower, tower-stack, …) is a variant you pick: logged once,
-  // by the docked list, when the layout it starts in differs from the last one seen. An area's own
-  // layout is not a variant (that switch is logged as the area); the last other one is where an
-  // area without its own returns.
+  // The last layout that is not an area's own: where an area without its own returns.
   noteLayout() {
     const now = shared("layout");
-    const was = shared(LAST_LAYOUT);
-    if (!now || now === was) return;
-    setShared(LAST_LAYOUT, now);
-    const own = (n) => liveConfig.areas.some((a) => a.layout === n);
-    if (!own(now) && now !== WINDOW_LAYOUT && shared(BASE_LAYOUT) !== now) setShared(BASE_LAYOUT, now);
-    const sidebar = (n) => n && n.startsWith("tower") && n !== WINDOW_LAYOUT && !own(n);
-    if (sidebar(was) && sidebar(now)) logUse("layout", was, now, "herdr");
+    if (now && !liveConfig.areas.some((a) => a.layout === now) && shared(BASE_LAYOUT) !== now) setShared(BASE_LAYOUT, now);
   }
 
   // After an area switch (in this copy, or in the copies of the area's own window): its selected
-  // task, its shape and view, and the terminal it was left on come back, once. Not logged.
+  // task and the terminal it was left on come back, once.
   arrive(items) {
     if (!this.configLoaded) return;
     const a = shared(ARRIVE);
@@ -3731,144 +3070,70 @@ export default class AgentTasks extends View {
     }
     this.select(item);
     setShared(PIN, item ? { key: item.key, space: null } : null);
-    const v = viewNow();
-    applyShape(v.view, v.shape);
     // Its own last terminal, else the selected task's lead; in its pane, on the list's screen.
     const focus = (a.focus && own.some((i) => i.live.some((t) => t.address === a.focus)) ? a.focus : null) ?? leadOf(item);
-    if (focus && v.view === "list" && hasPane(focus)) run("pane.focus", { terminal: focus });
+    if (focus && hasPane(focus)) run("pane.focus", { terminal: focus });
     else if (a.peek && focus) this.openTarget(item, focus);
   }
 
   // Into a task: its lead without a pane of its own gets a real tab and is gone to (so Details
-  // stays readable, the agent has a place to return to); a worker, or a hidden centre, peeks.
+  // stays readable, the agent has a place to return to); a worker peeks.
   openTarget(item, address) {
-    const viewUp = viewNow().view !== "list" || sidebarHidden();
-    if (viewUp || !item || address !== leadOf(item) || hasPane(address)) return goTo(address);
+    if (!item || address !== leadOf(item) || hasPane(address)) return goTo(address);
     if (tabComing(address)) return;
     if (shared(PEEKED)) setShared(PEEKED, null);
     keepAsTab(address, item, model.titleOf(item));
   }
 
-  // Into a task from a view: selected, the list's screen back (the sidebar shown), its lead open
-  // (a pane where it has one, else the peek), and the view kept one step back (VIEW.from).
-  // agent: open this terminal (its pane, else the peek) instead of the lead. A task from another
-  // area brings that area's window first (choice 3), and the new window's list finishes it.
-  goInto(item, { agent = null, how = "task" } = {}) {
+  // Into a task: selected, its lead open (a pane where it has one, else the peek). agent: open
+  // this terminal instead of the lead. A task from another area brings that area's window first,
+  // and the new window's list finishes it.
+  goInto(item, { agent = null } = {}) {
     if (!item) return;
-    const v = viewNow();
     const target = agent ?? leadOf(item);
-    const from = v.view !== "list" ? { view: v.view, shape: v.shape } : v.from ?? null;
-    const otherArea = item.area && item.area !== shared(AREA);
-    if (otherArea && choice("otherArea") === "switch") {
-      goArea(item.area, how);
-      setView({ view: "list", shape: v.shape }, how);
-      setShared(VIEW, { ...viewNow(), from });
+    if (item.area && item.area !== shared(AREA)) {
+      goArea(item.area);
       setShared(ARRIVE, { area: item.area, selected: item.key, focus: target, peek: true, at: Date.now() });
       return;
     }
     this.select(item);
     setShared(PIN, { key: item.key, space: null });
-    if (otherArea) setShared(AREA, item.area);
-    const leaving = shared("layout") === WINDOW_LAYOUT;
-    setView({ view: "list", shape: v.shape }, how);
-    setShared(VIEW, { ...viewNow(), from });
-    // Leaving tower-window is a layout switch: the next layout's list opens it.
-    if (leaving) setShared(ARRIVE, { area: item.area ?? shared(AREA), selected: item.key, focus: target, peek: true, at: Date.now() });
-    else if (target) this.openTarget(item, target);
+    if (target) this.openTarget(item, target);
   }
 
-  // A terminal of no task (the Eye): open on the list's screen, the view kept one step back.
-  openHere(address, how) {
-    const v = viewNow();
-    const from = v.view !== "list" ? { view: v.view, shape: v.shape } : v.from ?? null;
-    setView({ view: "list", shape: v.shape }, how);
-    setShared(VIEW, { ...viewNow(), from });
-    goTo(address);
-  }
-
-  // A request on the act channel (ACT), carried out here once: by the docked list while it shows,
-  // by the stage while the list is hidden.
+  // A request on the act channel (ACT), carried out here once, by the docked list.
   takeAct(items, cx) {
-    if (!this.configLoaded) return;
+    if (!this.configLoaded || props()?.overlay) return;
     const req = shared(ACT);
-    const actor = props()?.stage ? sidebarHidden() && !props().view : !props()?.overlay && !props()?.stage && !sidebarHidden();
-    if (!actor) return;
-    if (shared(ACTOR) !== this.id) setShared(ACTOR, this.id);
     if (!req) return;
     setShared(ACT, null);
     if (Date.now() - (req.at ?? 0) > 10000) return;
     const byKey = req.key ? items.find((i) => i.key === req.key) ?? null : null;
     const byAddress = req.address ? model.itemHolding(items, req.address) : null;
-    if ((req.action === "enter" || req.action === "open") && !byKey && !byAddress && req.address) this.openHere(req.address, req.how ?? "agent");
-    else if (req.action === "enter") this.goInto(byKey ?? byAddress, { agent: req.agent ?? null, how: req.how ?? "task" });
-    else if (req.action === "open") {
-      // An agent clicked in a view: into its task with it open, or (choice 2) a peek over the view.
-      if (choice("agentInView") === "into" || viewNow().view === "list") this.goInto(byAddress, { agent: req.address, how: "agent" });
-      else {
-        this.pick(byAddress, null);
-        goTo(req.address);
-      }
-    } else if (req.action === "pick") this.pick(byKey, req.moment ?? null);
+    // A terminal of no task (the Eye): opened as it is.
+    if ((req.action === "enter" || req.action === "open") && !byKey && !byAddress && req.address) goTo(req.address);
+    else if (req.action === "enter") this.goInto(byKey ?? byAddress, { agent: req.agent ?? null });
+    else if (req.action === "open") this.goInto(byAddress, { agent: req.address });
     else if (req.action === "menu") {
       if (req.area) this.openAreaMenu(req.area);
-      else if (byKey) this.openItemMenu([byKey], byKey.key, null, false, null, Boolean(props()?.stage));
+      else if (byKey) this.openItemMenu([byKey], byKey.key, null);
       else if (req.address) this.openAgentMenu(req.address);
     }
   }
 
-  // The right-click menu of a thing, opened from the click itself (a view's): a task's, an agent's
-  // or an area's, "from" the copy that acts.
-  openMenuFor(thing, items) {
-    const from = shared(ACTOR) ?? this.id;
-    // Its tooltip waits until the pointer leaves the thing (ui.menuFor, ui.leftMenuFor).
-    this.menuFor = thing?.task?.key ?? thing?.agent ?? thing?.area ?? null;
-    if (thing?.task) {
-      const item = items.find((i) => i.key === thing.task.key) ?? thing.task;
-      openOverlay({ mod: "agent-tower", kind: "popup", width: 250, height: 324, props: {
-        menu: true, from, keys: [item.key], space: item.space?.id ?? null, rail: from !== this.id || Boolean(props()?.stage), leftOnly: false,
-        leftOf: null, area: shared(AREA), areas: (this.config ?? liveConfig).areas,
-      } });
-    } else if (thing?.agent) {
-      const t = terminals().find((x) => x.address === thing.agent);
-      const eye = t?.labels?.["tower.eye"] === "1";
-      openOverlay({ mod: "agent-tower", kind: "popup", width: 230, height: 10 + 2 * 31, props: { menu: true, agentActs: thing.agent, name: eye ? "the Eye" : t?.name || t?.program?.name || thing.agent, eye, from } });
-    } else if (thing?.area) this.openAreaMenu(thing.area);
-  }
-
-  // Selects a task without leaving the view (a Timeline moment, a peek): Details follows.
-  pick(item, moment) {
-    this.select(item);
-    setShared(PIN, item ? { key: item.key, space: null } : null);
-    if (item?.area && item.area !== shared(AREA)) setShared(AREA, item.area);
-    if (moment) setShared(MOMENT, { key: item?.key ?? null, ...moment });
-  }
-
-  // A task clicked in the list (a row, a search hit, a merged member, a rail dot, a done line):
-  // into the task (rule 1); while a view is up, choice 1 may keep the view and peek instead.
+  // A task clicked in the list (a row, a search hit, a merged member, a rail dot): into the task.
   enterRow(item, groupId = null) {
     if (!item) return;
     if (groupId) this.see(item, groupId);
-    if (viewNow().view !== "list" && choice("listInView") === "peek") {
-      const lead = leadOf(item);
-      this.select(item, lead);
-      if (lead) this.go(lead);
-      return;
-    }
-    this.goInto(item, { how: "click" });
+    this.goInto(item);
   }
 
-  // A recipe button was pressed (the bar or the views menu): the composer opens on that recipe.
-  composeFromButton(area, cx) {
+  // New task from the area's menu: the composer opens.
+  composeFromMenu(cx) {
     const c = shared(COMPOSE);
     if (!c) return;
     setShared(COMPOSE, null);
-    if (Date.now() - c.at > 10000) return;
-    // "New task" from the area's menu: the composer as + opens it.
-    if (!c.recipe) return this.openComposer(cx);
-    if (!this.config.recipes.some((r) => r.id === c.recipe && r.area === area)) return;
-    this.recipeChoice[area] = c.recipe;
-    this.openComposer(cx);
-    this.chosen = "lead";
+    if (Date.now() - c.at < 10000) this.openComposer(cx);
   }
 
   // A kept terminal's new space is shown once Herdr has made it; the entry stays until its tab (its
@@ -3889,291 +3154,6 @@ export default class AgentTasks extends View {
       return !found || Boolean(k.space && !k.shown);
     });
     if (changed || left.length !== kept.length) setShared(KEPT, left);
-  }
-
-  // The area's recipe buttons as a row of chips (with the header icon, B, and the foot row, C, whose
-  // own rows have no room for them); null when the area has none.
-  recipeChips(t) {
-    const buttons = buttonsOf(shared(AREA));
-    if (!buttons.length) return null;
-    return h_flex().id("at-recipes").flex_none().px(16).pb(6).gap(6).items_center()
-      .children(buttons.map((r) => control(h_flex().id(`at-rchip-${r.id}`).h(24).px(8).gap(5).min_w(0).items_center().rounded(6).text_size(11.5)
-        .text_color(t.muted).border_1().border_color(t.border).hover((s) => s.bg(t.hover).text_color(t.foreground))
-        .child(chrome("plus").size(11).flex_none()).child(div().min_w(0).truncate().child(r.label)), () => pressRecipe(r))));
-  }
-
-  // The areas, for a bar alone in the window (the list hidden): each name, its Needs you count, a
-  // click to it; the shown one in the foreground.
-  areaChips(t) {
-    const areas = liveConfig.areas;
-    if (areas.length < 2) return [];
-    const m = modelOnce({ terms: terminals(), listed: new Map(agents().map((a) => [a.address, a.status])), spaces: spaces(), config: liveConfig,
-      changes: new Map(), now: Date.now() }, (this.chipsMemo ??= {}));
-    const needs = model.areaNeeds(m.items, (i) => i.area);
-    const shown = shared(AREA);
-    return areas.map((a) => control(h_flex().id(`at-barea-${a.id}`).h(24).px(6).gap(4).items_center().rounded(6).text_size(11.5).font_medium()
-      .text_color(a.id === shown ? t.foreground : t.dim).hover((s) => s.text_color(t.foreground))
-      .child(a.label)
-      .when((needs.get(a.id) ?? 0) > 0, (el) => el.child(h_flex().h(14).min_w(14).px(4).items_center().justify_center().rounded(4)
-        .bg(t.blocked + "26").text_size(10.5).font_bold().text_color(t.blocked).child(String(needs.get(a.id))))),
-    () => goArea(a.id, "click")));
-  }
-
-  // "‹ Board": back to the view a task was opened from (one step), where the switch sits.
-  backChip(t) {
-    const from = viewNow().from;
-    const x = from && viewNow().view === "list" ? viewsOf(shared(AREA)).find((y) => y.id === from.view) : null;
-    if (!x) return null;
-    return control(h_flex().id("at-back").flex_none().h(24).px(7).gap(4).items_center().rounded(6).text_size(11.5).font_medium()
-      .text_color(t.foreground).bg(t.hover).hover((s) => s.bg(t.selected))
-      .tooltip(`${x.label} (${x.key.replace("ctrl-s ", "Ctrl-S ").toUpperCase()})`)
-      .child(chrome("chevron-left").size(12).flex_none()).child(viewIcon(x.icon).size(12).flex_none()).child(x.label),
-    () => setView({ view: from.view, shape: from.shape }, "back"));
-  }
-
-  // Views switch "menu": a popup under its icon with the views, their keys, and the shape.
-  openViewMenu(cx, press) {
-    const views = viewsOf(shared(AREA)).map((x) => x.id);
-    const buttons = buttonsOf(shared(AREA)).map((r) => ({ id: r.id, label: r.label }));
-    openOverlay({ mod: "agent-tower", kind: "popup", width: 240, height: 10 + (views.length + buttons.length + 1) * 31, props: { menu: true, views, buttons } });
-  }
-
-  // "view-board" from keys.json: that view; "view-shape" flips the shape.
-  viewKey(c) {
-    if (c === "search") askSearch();
-    else if (c === "area-next") nextArea("key");
-    else if (c === "view-shape") setView({ shape: viewNow().shape === "window" ? "sidebar" : "window" }, "key");
-    else if (VIEWS.some((v) => `view-${v.id}` === c)) setView({ view: c.slice(5) }, "key");
-  }
-
-  // The view icons, always on screen: in the list's header, and in the stage's own bar when the
-  // stage takes the whole window. Then the shape toggle while a view other than the list shows.
-  // The views as tabs (icons; the shown one named), the shape toggle at the right when a view is up.
-  // atBottom: the list's foot, with a border above.
-  viewRow(t, atBottom = false) {
-    const v = viewNow();
-    // Above the centre there is room to name every view; in the list only the shown one.
-    const named = (x) => v.view === x.id || Boolean(props()?.viewBar);
-    const tab = (x) => control(h_flex().id(`at-view-${x.id}`).h(24).px(7).gap(5).items_center().rounded(6).text_size(11.5).font_medium()
-      .text_color(v.view === x.id ? t.foreground : t.dim).when(v.view === x.id, (el) => el.bg(t.hover))
-      .hover((s) => s.text_color(t.foreground))
-      // Only an unnamed icon gets a tooltip (in the bar every view is named; one there covered the next tab).
-      .when(!named(x), (el) => el.tooltip(`${x.label} (${x.key.replace("ctrl-s ", "Ctrl-S ").toUpperCase()})`))
-      // The shown view says its name; the others are icons (four names don't fit 268px).
-      .child(viewIcon(x.icon).size(13).flex_none()).when(named(x), (el) => el.child(x.label)), () => setView({ view: x.id }, "click"));
-    // Alone at the top of the window (the sidebar hidden), it leaves macOS its window buttons.
-    const lights = Boolean(props()?.viewBar) && sidebarHidden() && window()?.platform === "macos";
-    return h_flex().id("at-views").h(32).flex_none().pl(lights ? 84 : 10).pr(10).gap(2).items_center()
-      .when(atBottom, (el) => el.border_t(1).border_color(t.border))
-      .when(Boolean(this.backChip(t)), (el) => el.child(this.backChip(t)).child(div().w(6)))
-      // Alone in the window, the bar says which area this is, and what needs you in the others.
-      .when(Boolean(props()?.viewBar) && sidebarHidden(), (el) => el.children(this.areaChips(t)).child(div().w(1).h(16).mx(8).bg(t.border)))
-      .children(viewsOf(shared(AREA)).map(tab))
-      .child(div().flex_1())
-      // Above the centre: the area's recipe buttons, then the shape toggle.
-      .when(Boolean(props()?.viewBar), (el) => el.children(buttonsOf(shared(AREA)).map((r) => control(h_flex().id(`at-btn-${r.id}`).h(24).px(8).gap(5)
-        .items_center().rounded(6).text_size(11.5).text_color(t.muted).border_1().border_color(t.border).hover((s) => s.bg(t.hover).text_color(t.foreground))
-        .tooltip(`Start a task with the recipe “${r.label}”`).child(chrome("plus").size(11)).child(r.label), () => pressRecipe(r)))))
-      .when(Boolean(this.shapeButton(t)), (el) => el.child(this.shapeButton(t)));
-  }
-
-  // The shape toggle, while a view other than the list shows (else null).
-  shapeButton(t, inStage = false) {
-    const v = viewNow();
-    return v.view !== "list" || viewSwitch() === "bar" ? iconButton(t, `at-shape-${v.shape}${inStage ? "-s" : ""}`, v.shape === "window" ? "panel-left" : "monitor",
-      () => setView({ shape: v.shape === "window" ? "sidebar" : "window" }, "click"),
-      v.shape === "window" ? "The list beside it (Ctrl-S M)" : "The whole window (Ctrl-S M)") : null;
-  }
-
-  // The area's view icons, then the shape toggle.
-  viewButtons(t, inStage = false) {
-    const v = viewNow();
-    return [
-      ...viewsOf(shared(AREA)).map((x) => iconButton(t, `at-view-${x.id}${inStage ? "-s" : ""}`, null, () => setView({ view: x.id }, "click"),
-        `${x.label} (${x.key.replace("ctrl-s ", "Ctrl-S ").toUpperCase()})`, v.view === x.id, viewIcon(x.icon))),
-      this.shapeButton(t, inStage),
-    ].filter(Boolean);
-  }
-
-  initStage(cx) {
-    this.initEyeStart();
-    this.views = {}; // view id -> {mod} or {error}
-    this.viewState = {}; // view id -> the object a view keeps across renders (ui.state)
-    this.selectCtx = null;
-    cx.spawn(async (cx) => {
-      this.config = await loadConfig();
-      this.configLoaded = true;
-      cx.notify();
-    });
-    cx.timer.every(60000, (cx) => cx.notify());
-    // The perf log goes out from here too, when the docked list isn't there to send it.
-    cx.timer.every(30000, () => perfLog.flush());
-    // ui.notify(): a redraw asked for outside render, on a short tick.
-    cx.timer.every(250, (cx) => {
-      if (redrawAfterCut(this)) this.dirty = true;
-      if (!this.dirty) return;
-      this.dirty = false;
-      cx.notify();
-    });
-    this.id = model.newId();
-    // No recorder here: every layout with a stage has the docked list, which records from its
-    // timer even while hidden, with the machines' reach the stage doesn't keep.
-    // In the whole-window shape the list's copy is hidden: the stage takes the view keys.
-    cx.spawn(async (cx) => {
-      for (;;) {
-        const c = await nextCommand();
-        apart(() => {
-          // Only the stage that follows the view takes keys (a pinned one, the watchlist, never).
-          if (sidebarHidden() && !props().view) this.viewKey(c);
-          cx.notify();
-        });
-      }
-    });
-  }
-
-  // Loads a view's file once (dynamic import: a missing or broken view shows a note, never breaks the list).
-  loadView(id, cx) {
-    if (this.views[id]) return this.views[id];
-    this.views[id] = { loading: true };
-    cx.spawn(async (cx) => {
-      try {
-        const mod = await import(`./${id}.js`);
-        this.views[id] = typeof mod.render === "function" ? { mod } : { error: `${id}.js has no render(t, m, ui)` };
-      } catch (e) {
-        this.views[id] = { error: String(e?.message ?? e) };
-      }
-      cx.notify();
-    });
-    return this.views[id];
-  }
-
-  renderStage(t, cx) {
-    const v = viewNow();
-    const now = Date.now();
-    const terms = terminals();
-    const listed = new Map(agents().map((a) => [a.address, a.status]));
-    // The list's changes, converted only when its version moved (without one: every render).
-    const changesV = shared(CHANGES_V) ?? null;
-    if (!this.changesMap || changesV == null || changesV !== this.changesV) {
-      this.changesMap = new Map(Object.entries(sharedOr(CHANGES) ?? {}));
-      this.changesV = changesV;
-    }
-    const changes = this.changesMap;
-    const seen = sharedOr(SEEN) ?? {};
-    const config = this.config ?? model.DEFAULTS;
-    const m = modelOnce({ terms, listed, spaces: spaces(), config, changes, changesVersion: changesV ?? undefined, seen, now,
-      titles: sharedOr(TITLES) ?? {}, eye: model.findEye(terms) }, (this.modelMemo ??= {}));
-    this.wordCtx = { listed, seen, now, changes };
-    if (sidebarHidden()) this.arrive(m.all);
-    this.takeAct(m.all, cx);
-    this.takeRequest(cx);
-    // A block may be pinned to one view (props.view: the investing window's watchlist).
-    const id = props().view ?? (v.view === "list" ? "board" : v.view);
-    const loaded = this.loadView(id, cx);
-    const ui = {
-      now,
-      width: this.size?.width ?? 0,
-      height: this.size?.height ?? 0,
-      area: shared(AREA) ?? null,
-      selectedKey: shared(SELECTED)?.key ?? null,
-      // What a task row click does: select it and pin it to no space (a view shows none).
-      // The grammar's helpers (paths-grammar.md): a task goes in (rule 1); with an agent, that agent
-      // opens (rules 2, 3; choice 2); a moment only selects; a right-click opens the thing's menu.
-      goInto: (item, { agent } = {}) => (agent ? act({ action: "open", address: agent }) : act({ action: "enter", key: item?.key })),
-      select: (item) => act({ action: "enter", key: item?.key }),
-      open: (address) => act({ action: "open", address }),
-      openTerminal: (address) => act({ action: "open", address }),
-      pick: (item, moment = null) => act({ action: "pick", key: item?.key, moment }),
-      menu: (thing) => this.openMenuFor(thing, m.all),
-      onMenu: (el, thing) => el.on_mouse_down("right", (_e, cx) => {
-        cx.stop_propagation();
-        this.openMenuFor(thing, m.all);
-      }),
-      choices: Object.fromEntries(Object.keys(CHOICES).map((k) => [k, choice(k)])),
-      // The thing whose menu was just opened (a task key, an address or an area id): give it no
-      // tooltip until the pointer leaves it, then call ui.leftMenuFor().
-      menuFor: this.menuFor ?? null,
-      leftMenuFor: () => {
-        if (!this.menuFor) return;
-        this.menuFor = null;
-        this.dirty = true;
-      },
-      // Works after render too (a view's own file read): the stage redraws on its next 250 ms tick.
-      notify: () => {
-        this.dirty = true;
-      },
-      state: (this.viewState[id] ??= {}),
-      towerDir: towerDir(),
-      here: here(),
-      shape: v.shape,
-      hideText: shared(HIDE_TEXT) === true,
-      rowMark: model.ROW_MARKS.includes(shared(ROW_MARK)) ? shared(ROW_MARK) : model.ROW_MARKS[0],
-    };
-    let body;
-    if (loaded.mod) {
-      const f = liveFrame() ? frame : null;
-      try {
-        if (f) Object.assign(f, { view: `stage ${id}`, step: "view" });
-        body = timedRender(id, () => loaded.mod.render(t, m, ui));
-      } catch (e) {
-        body = div().p(20).text_color(t.blocked).child(`${id} could not be drawn: ${e?.message ?? e}`);
-      } finally {
-        // An ordinary throw too; a cut needs nothing, the frame goes with it.
-        if (f) Object.assign(f, { view: "stage", step: "drawing" });
-      }
-    } else {
-      body = div().p(20).text_color(t.dim).child(loaded.error ? `${VIEWS.find((x) => x.id === id)?.label ?? id} isn't available: ${loaded.error}` : "Loading…");
-    }
-    return v_flex().id("root").size_full().min_h(0).bg(t.background).text_color(t.foreground).text_size(13)
-      .on_size_change((size, cx) => {
-        this.size = size;
-        cx.notify();
-      })
-      // A layout that gives the bar its own block (window_drag, the whole-window shape) says bar: false.
-      // With the list hidden and no bar above the centre, the stage shows the switch itself.
-      // (Never when the layout gives the bar a block of its own: tower-window.)
-      .when(props().bar !== false || (sidebarHidden() && viewSwitch() !== "bar" && !props().view && !find(layout(), "tower-stage-bar")), (el) => el.child(this.stageBar(t)))
-      .child(v_flex().flex_1().min_h(0).child(body));
-  }
-
-  // The stage's bar: the view's name; alone in the window also the view icons, room for macOS's
-  // window buttons, and Herdr's window buttons where the system draws none.
-  stageBar(t) {
-    const v = viewNow();
-    const id = v.view === "list" ? "board" : v.view;
-    const alone = sidebarHidden();
-    const w = window();
-    const winButton = (name, command) => control(h_flex().id(`at-win-${name}`).size(26).flex_none().items_center().justify_center().rounded(6)
-      .text_color(t.dim).hover((s) => s.bg(t.hover).text_color(t.foreground)).child(chrome(name).size(13)), () => run(command));
-    return h_flex().id("at-stage-bar").size_full().h(36).flex_none().pr(10).gap(4).items_center().border_b(1).border_color(t.border).bg(t.chrome)
-      .pl(alone && w?.platform === "macos" ? 84 : 12)
-      .when(alone, (el) => el.children(this.areaChips(t)).child(div().w(1).h(16).mx(8).bg(t.border)).children([this.barEye(t)].filter(Boolean)))
-      .child(div().flex_1().text_size(12.5).font_medium().text_color(t.foreground).child(VIEWS.find((x) => x.id === id)?.label ?? id))
-      .children(alone ? this.viewButtons(t, true) : [this.shapeButton(t, true)].filter(Boolean))
-      .when(alone && Boolean(w?.buttons), (el) => el.child(winButton("minus", "window.minimize")).child(winButton("square", "window.maximize")).child(winButton("x", "window.close")));
-  }
-
-  // The bar alone in the window: the shown area's Eye after the areas. Running: opens it (the view
-  // one step back), right-click its menu, a red dot while it waits; else it starts it.
-  barEye(t) {
-    const area = shared(AREA);
-    if (!area || model.eyeOff(liveConfig, area)) return null;
-    const listed = new Map(agents().map((a) => [a.address, a.status]));
-    const eye = model.findEye(terminals(), EYE_PER_AREA ? area : null, liveConfig);
-    const box = (id) => h_flex().id(id).size(26).flex_none().items_center().justify_center().rounded(6);
-    if (eye) {
-      return control(box("at-bar-eye").relative().text_color(t.foreground).hover((s) => s.bg(t.hover)).tooltip("Eye")
-        .on_mouse_down("right", (_e, cx) => {
-          cx.stop_propagation();
-          act({ action: "menu", address: eye.address });
-        })
-        .child(eyeIcon(14, t.foreground))
-        .when(model.eyeWaiting(eye, listed), (el) => el.child(div().absolute().right(3).bottom(3).size(6).rounded(3).bg(t.blocked))),
-      () => act({ action: "open", address: eye.address, how: "bar" }));
-    }
-    if (this.eyeStarting(area)) return box("at-bar-eye").opacity(0.5).tooltip("Starting the Eye…").child(eyeIcon(14, t.dim));
-    return control(box("at-bar-eye").text_color(t.dim).hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip("Start the Eye")
-      .child(eyeIcon(14, t.dim)), (cx) => this.startEye(cx, area));
   }
 
   openSearch(cx) {
@@ -4199,8 +3179,8 @@ export default class AgentTasks extends View {
   }
 
   // What Herdr's toast draws (its login and Copy case too); an agent's toast names its machine and
-  // task. A click on an agent's goes into its task with that agent open, bringing its area's window
-  // (choice 3) through the act channel; any other runs its action as Herdr's would.
+  // task. A click on an agent's goes into its task with that agent open, bringing its area's window,
+  // through the act channel; any other runs its action as Herdr's would.
   renderToast(t) {
     const p = props() ?? {};
     const login = /^([a-z0-9][a-z0-9_.-]{0,31}) needs login; run hc machine login \1$/.exec(p.body ?? "");
@@ -4212,7 +3192,7 @@ export default class AgentTasks extends View {
       .hover((s) => s.bg(t.hover))
       .on_click(() => {
         // The request first: this copy goes with the toast.
-        if (address && w?.item) act({ action: "enter", key: w.item.key, agent: address, how: "toast" });
+        if (address && w?.item) act({ action: "enter", key: w.item.key, agent: address });
         else if (p.action?.name && p.action.name !== "agent-tower.into") run(p.action.name, p.action.args ?? {});
         closeOverlay(p.overlay);
       })
@@ -4267,11 +3247,6 @@ export default class AgentTasks extends View {
   // Keep the peeked terminal where a pane of it can live (keepAsTab), then close the peek.
   keep(address, plan, name, w, cx) {
     const overlay = props().overlay;
-    const v = viewNow();
-    if (v.view !== "list") {
-      setView({ view: "list" }, "keep");
-      setShared(VIEW, { ...viewNow(), from: { view: v.view, shape: v.shape } });
-    }
     const asked = keepAsTab(address, w.item, name);
     if (plan.how !== "new") return closeOverlay(overlay);
     // This copy stays open until the new space shows the terminal.
@@ -4305,7 +3280,7 @@ export default class AgentTasks extends View {
       .child(div().min_w(0).truncate().text_color(t.muted).child(name))
       .when(Boolean(WORD[w.status]), (el) => el.child(div().flex_none().text_size(11.5).text_color(t[w.status] ?? t.dim).child(WORD[w.status])))
       .child(div().flex_1())
-      // A terminal with a pane (a lead, peeked while a view is up): go to it, the list back beside it.
+      // A terminal with a pane (a lead, peeked): go to it.
       .child(hasPane(address) ? button("at-goto", "Go to it", () => {
         closeOverlay(overlay);
         act({ action: "enter", address, agent: address });
@@ -4349,7 +3324,7 @@ export default class AgentTasks extends View {
         .cursor_pointer().hover((s) => s.text_color(t.accent))
         .on_click((_e, cx) => {
           cx.stop_propagation();
-          if (w.item) act({ action: "enter", key: w.item.key, how: "pane-head" });
+          if (w.item) act({ action: "enter", key: w.item.key });
         })
         .child(w.title)))
       .when(Boolean(pic), (el) => el.child(pic))
@@ -4440,7 +3415,7 @@ export default class AgentTasks extends View {
   // node, nothing more: run() does not throw, Herdr would toast the failed layout.show.
   // Into the task (selected, lit, its lead in front: rule 10), with Details shown.
   details(item) {
-    act({ action: "enter", key: item.key, how: "menu" });
+    act({ action: "enter", key: item.key });
     if (find(layout(), "tower-detail")) run("layout.show", { id: "tower-detail" });
     closeOverlay(props().overlay);
   }
@@ -4510,40 +3485,6 @@ export default class AgentTasks extends View {
     } else this.checkMachines(cx, now, () => this.request({ action: "close", keys: this.closeKeys, addresses: now }));
   }
 
-  // "Finished elsewhere": pick the signal; the current one is checked.
-  // The switches (SWITCHES), one section each; a pick is remembered and logged.
-  renderSignalMenu(t) {
-    const p = props();
-    const choices = SWITCHES.flatMap((sw) => sw.ids.map((id) => ({ sw, id })));
-    const current = (sw) => shared(sw.key) ?? (sw.key === DONE_SIGNAL ? this.config?.doneSignal ?? "dot" : sw.ids[0]);
-    const pick = ({ sw, id }) => {
-      const from = current(sw);
-      if (from !== id) logUse(sw.name, from, id, "menu");
-      setShared(sw.key, id);
-      closeOverlay(p.overlay);
-    };
-    return v_flex().id("at-signal").track_focus(this.h).w_full().min_h(0).p(5).bg(t.popover).text_size(12.8)
-      .on_key_down((e, cx) => {
-        if (e.key === "down") this.at = (this.at + 1) % choices.length;
-        else if (e.key === "up") this.at = (this.at + choices.length - 1) % choices.length;
-        else if (e.key === "enter") pick(choices[this.at]);
-        else if (e.key === "escape") closeOverlay(p.overlay);
-        else return;
-        cx.notify();
-      })
-      .children(SWITCHES.map((sw) => v_flex()
-        .child(h_flex().h(SWITCH_HEAD).px(8).items_end().pb(3).text_size(11).text_color(t.dim).child(sw.title))
-        .children(sw.ids.map((id) => {
-          const i = choices.findIndex((c) => c.sw === sw && c.id === id);
-          return h_flex().id(`at-sig-${sw.name}-${id}`).h(SWITCH_ROW).px(8).gap(9).rounded(7).items_center().text_color(t.foreground).cursor_pointer()
-            .when(i === this.at, (el) => el.bg(t.selected))
-            .hover((s) => s.bg(t.hover))
-            .on_click(() => pick(choices[i]))
-            .child(div().w(14).flex_none().when(id === current(sw), (el) => el.child(chrome("check").size(14).text_color(t.muted))))
-            .child(div().flex_1().child(sw.labels[id]));
-        }))));
-  }
-
   // "New space on…": this computer and each connected machine, Herdr's words.
   renderSpaceNewMenu(t) {
     const p = props();
@@ -4567,38 +3508,6 @@ export default class AgentTasks extends View {
         .on_click(() => pick(m))
         .child(chrome("server").size(14).text_color(t.muted))
         .child(div().flex_1().child(`New space on ${m ?? p.word}`))));
-  }
-
-  // The views menu (Views switch "menu"): each view with its key, the shown one checked, then the shape.
-  renderViewMenu(t) {
-    const p = props();
-    const v = viewNow();
-    const rows = [
-      ...VIEWS.filter((x) => p.views.includes(x.id)).map((x) => ({ id: x.id, label: x.label, key: x.key.replace("ctrl-s ", "Ctrl-S ").toUpperCase(), on: v.view === x.id, act: () => setView({ view: x.id }, "click") })),
-      ...(p.buttons ?? []).map((r) => ({ id: `btn-${r.id}`, label: `New: ${r.label}`, key: "", on: false, act: () => pressRecipe(r) })),
-      ...(v.view !== "list" ? [{ id: "shape", label: v.shape === "window" ? "Show the list beside it" : "Take the whole window", key: "", on: false,
-        act: () => setView({ shape: v.shape === "window" ? "sidebar" : "window" }, "click") }] : []),
-    ];
-    const pick = (r) => {
-      closeOverlay(p.overlay);
-      r.act();
-    };
-    return v_flex().id("at-viewmenu").track_focus(this.h).w_full().min_h(0).p(5).bg(t.popover).text_size(12.8)
-      .on_key_down((e, cx) => {
-        if (e.key === "down") this.at = (this.at + 1) % rows.length;
-        else if (e.key === "up") this.at = (this.at + rows.length - 1) % rows.length;
-        else if (e.key === "enter") pick(rows[this.at]);
-        else if (e.key === "escape") closeOverlay(p.overlay);
-        else return;
-        cx.notify();
-      })
-      .children(rows.map((r, i) => h_flex().id(`at-vm-${r.id}`).h(31).px(8).gap(9).rounded(7).items_center().text_color(t.foreground).cursor_pointer()
-        .when(i === this.at, (el) => el.bg(t.selected))
-        .hover((s) => s.bg(t.hover))
-        .on_click(() => pick(r))
-        .child(div().w(14).flex_none().when(r.on, (el) => el.child(chrome("check").size(14).text_color(t.muted))))
-        .child(div().flex_1().child(r.label))
-        .child(div().flex_none().text_size(11).text_color(t.dim).child(r.key))));
   }
 
   // The End question's buttons, as in Herdr's menus: Keep running on `raised`, the ending one on
@@ -4674,27 +3583,13 @@ export default class AgentTasks extends View {
     return this.menuList(t, "at-agent-menu", rows);
   }
 
-  // The area's menu: a new task here, its views, then the settings.
+  // The area's menu: a new task here.
   renderAreaActs(t) {
     const p = props();
-    const v = viewNow();
-    const rows = [
-      { id: "new", label: "New task", icon: "plus", act: () => {
-        closeOverlay(p.overlay);
-        setShared(COMPOSE, { recipe: null, at: Date.now() });
-        if (sidebarHidden()) setView({ shape: "sidebar" }, "menu");
-      } },
-      ...VIEWS.filter((x) => p.views.includes(x.id)).map((x, i) => ({ id: `view-${x.id}`, label: x.label, glyph: viewIcon(x.icon), on: v.view === x.id,
-        key: x.key.replace("ctrl-s ", "Ctrl-S ").toUpperCase(), divider: i === 0, act: () => {
-          closeOverlay(p.overlay);
-          setView({ view: x.id }, "menu");
-        } })),
-      { id: "settings", label: "Settings…", icon: "settings", divider: true, act: () => {
-        closeOverlay(p.overlay);
-        this.openSwitches();
-      } },
-    ];
-    return this.menuList(t, "at-area-menu", rows);
+    return this.menuList(t, "at-area-menu", [{ id: "new", label: "New task", icon: "plus", act: () => {
+      closeOverlay(p.overlay);
+      setShared(COMPOSE, { at: Date.now() });
+    } }]);
   }
 
   // A plain menu: rows {id, label, icon | glyph, key?, on?, divider?, act(cx)}, arrows and Enter.
@@ -4750,10 +3645,8 @@ export default class AgentTasks extends View {
 
   renderMenu(t) {
     const p = props();
-    if (p.signal) return this.renderSignalMenu(t);
     if (p.agentActs) return this.renderAgentActs(t);
     if (p.areaActs) return this.renderAreaActs(t);
-    if (p.views) return this.renderViewMenu(t);
     if (p.spaceNew) return this.renderSpaceNewMenu(t);
     if (p.agentPick) return this.renderAgentMenu(t);
     if (p.eyeMenu) return this.renderEyeMenu(t);
