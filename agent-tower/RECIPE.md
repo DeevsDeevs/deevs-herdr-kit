@@ -321,8 +321,8 @@ One column on `chrome`, 13px text, in the vocabulary of Herdr's shipped `agents`
   (`terminal`, one task whose lead reads "lead ended" and whose conversation is known, the rail
   too), "Move to project" (`folder`, one task with a live lead whose area has projects; the
   popup turns into its area's projects, the one it is in in medium, then "No project" (`x`); a
-  pick labels the lead `task.project=<id>`, or empty, and moves no files; only projects on the
-  machine the task's lead runs on are listed), "Make a
+  pick labels the lead `task.project=<id>`, or empty, and moves no files, whatever machine the
+  project's home is on), "Make a
   task" (`plus`, for an agent that is not a task or a space of only shells),
   "End task…", "End agent…" for an unlabelled agent, "End all 6…" on a merged row (Herdr's
   word for a terminal and what it started; "Close" is for spaces and panes),
@@ -593,49 +593,70 @@ come from the app's program table.
     `tower-new` doesn't check its area. `end` ends that area's own Eye only; the older Eye for
     every area is refused ("end it from its menu"). From an Eye (`TOWER_AREA` set, sent as
     `by`), `start` and `end` act on its own area only; `status` sees all.
-- **Projects**: a project is a named home on one machine that holds several tasks; a task is
+- **Projects**: a project is a named home that holds several tasks, on any machines; a task is
   still one piece of work and sits loose or in one project, which belongs to one area. Settings:
-  `projects: [{id, label, area, machine?, folder}]` (`id`: letters, digits, `.`, `_`, `-`, up to
-  40, unique, never `none`; `label` is only what the list shows). A task is in a project when its lead carries
-  `task.project=<id>`; nothing else says so. A project made by Tower lives at `~/projects/<id>/`
-  on its machine with `tasks/` (one folder per task: `tasks/<slug>-<task id>`, its brief, notes and
-  results) and `.chains/` (the project's memory, its chain named after its id; each task's lead
+  `projects: [{id, label, area, home?, folders?}]` (`id`: letters, digits, `.`, `_`, `-`, up to
+  40, unique, never `none`; `label` is only what the list shows; `home`: the machine that keeps its
+  memory, none or `""` this computer; `folders`: `{machine: folder}`, `""` this computer, a machine
+  without one `~/projects/<id>`; the older `machine` and `folder` mean `home` and home's folder). A
+  task is in a project when its lead carries `task.project=<id>`; nothing else says so. On each
+  machine the project's folder has `tasks/` (one folder per task: `tasks/<slug>-<task id>`, its brief, notes and
+  results) and `.chains/` (on home the project's memory, its chain named after its id, beside
+  `PLAN.md` and `AGENTS.md`, which are nowhere else; each task's lead
   saves its own links in a chain named after its task id there, the first right after reading the
   project's chain and plan, and a new lead goes on from that chain, or without one from the
   project's chain and its task folder, never from another task's; a new project has no chain until
   the first link saved to it makes one); the folder may
   hold several repos or none, and any existing folder can be registered as one.
   - **A start in a project** (the composer's "in <label>", `tower-new --project <id>`): the
-    project gives the machine and the folder, the recipe (which must be of the project's area,
-    as an Eye's must be of its own) the lead and worker agents and the rules: one recipe list
-    serves loose and project tasks, and the Eye keeps choosing a recipe by what was asked, as
-    before. A project that is not of the Eye's area, or not the recipe's, is refused with its
-    reason, as a recipe of another area is. The project's folder's real path is asked on its
-    machine (`pwd -P`; not there: refused, "the project's folder … is not there on …"), then
-    `<folder>/tasks/<slug>-<task id>` is made there (as a loose task's folder), and the lead's
-    space starts in the project's root. Its first message holds one more line after the
+    recipe (which must be of the project's area, as an Eye's must be of its own) gives the machine,
+    the lead and worker agents and the rules, the project the folder there: one recipe list serves
+    loose and project tasks, and the Eye keeps choosing a recipe by what was asked, as before. A
+    project that is not of the Eye's area, or not the recipe's, is refused with its reason, as a
+    recipe of another area is; so is a recipe on a server that is not the project's home ("the
+    project … keeps its plan and chain on …, which a lead on … can't reach; start it with a recipe
+    on … or on this computer"): servers reach no other machine. The project's folder on the lead's
+    machine is made there if missing, with `tasks/` and `.chains/` (`pwd -P` gives its real path;
+    it can't be made: refused), then `<folder>/tasks/<slug>-<task id>` is made (as a loose task's
+    folder), and the lead's space starts in the project's folder. Its first message holds one more line after the
     recipe's rules: `This task is in the project "<label>" (id <id>), at <root>; its chain is
-    <id> there. Your task's folder, for your own papers: <task folder>.` Its one label call adds
+    <id> there. Your task's folder, for your own papers: <task folder>.` A lead on this computer in a
+    project whose home is a server gets instead `… at <folder> on this machine, where your task's
+    own chain is saved …` and a line with the memory's exact commands on home (its folder made there
+    too, its real path, node's path and the chains script's, from one `sh -c` there; home must
+    answer): `hc file read --on <home> <folder>/PLAN.md` and `AGENTS.md`, `hc exec --on <home> --cwd
+    <folder> -- <node> <chain.mjs> context <id>`, and the same with `-i` and `save <id> --next "…" <
+    <file>`. For each of the project's other machines (home and the keys of `folders`, nothing else; only for
+    a lead on this computer, one that doesn't answer left out) a line gives the folder there, made
+    too, and the workers' agent command as argv text (agy's with its trust of that folder, which the
+    rules tell the lead to set to the `--cwd` it gives), since `$TOWER_WORKER` is a script on the
+    lead's machine. Its one label call adds
     `task.project=<id>`. A new lead of a project task (New lead) starts where the old one did,
-    keeps `task.project`, and gets the same line, its task folder found under `tasks/`
-    (`*-<task id>`), else the folder it starts in (a task moved into the project keeps its own).
+    keeps `task.project`, and gets the same lines, its task folder found under `tasks/`
+    (`*-<task id>`), else the folder it starts in (a task moved into the project keeps its own). It is
+    refused with the reason a fresh start would get: on a server that is not the project's home, a
+    home that doesn't answer, a folder that can't be made.
   - **`tower-project`** (beside `tower-new`; the Eye gets its path as `$TOWER_PROJECT`), through
     the inbox as `{projects: {do, …}, by, at}`:
-    `new <id> --label <Label> [--area <id>] [--machine <m>] [--folder <path>]` checks the id
+    `new <id> --label <Label> [--area <id>] [--home <m>] [--folder <path>]` (`--machine` is the
+    older name of `--home`) checks the id
     (refused when taken or malformed) and the area (default: the Eye's, else the default area;
-    an Eye only its own), makes the folder with `tasks/` and `.chains/` on the machine (default:
-    the area's first machine, else this computer; `--machine ""` is this computer; default
-    folder `~/projects/<id>`; a folder must be absolute, `~` or `~/…` without `..`, and never a
+    an Eye only its own), makes the folder with `tasks/` and `.chains/` on its home (default:
+    the area's first machine, else this computer; `--home ""` is this computer; default
+    folder `~/projects/<id>`, written as `home` and, with `--folder`, `folders: {<home>: <folder>}`; a folder must be absolute, `~` or `~/…` without `..`, and never a
     home folder or `/`; a folder it can't make is refused and nothing is written), then
     adds the project to the settings file the mod read (else `<tower dir>/config.json`): it
     reads the text, appends to `projects` (every other key kept, the file written back as JSON
     with 2-space indents; refused, naming the entry, when the list would still be in the wrong
     shape, since the settings would then drop it whole), and writes with `writeTextFile`'s expected text, so a save made
     meanwhile makes it read again and add to that (five tries); then every copy reads the
-    settings again. `ls [--area <id>]` prints one line per project: `id · label · area ·
-    machine · folder · N tasks`. `move <task id> <project id | none>` labels the task's lead
-    `task.project=<id>` (empty for none) and moves no files; a project of another area or on another
-    machine than the task's lead, a task of another area than the Eye's, or a task whose lead has ended is refused.
+    settings again. `folder <project id> <machine> <path>` (`""`: this computer) checks the path
+    the same way, makes it on that machine and sets `folders[<machine>]` the same way. `ls [--area
+    <id>]` prints one line per project: `id · label · area · home · folder at home · <machine>
+    <folder> for each other folder · N tasks`. `move <task id> <project id | none>` labels the task's
+    lead `task.project=<id>` (empty for none), whatever machine either is on, and moves no files; a
+    project of another area, a task of another area than the Eye's, or a task whose lead has ended is
+    refused.
 - **The inbox**, how the Eye starts tasks exactly as the composer does: `tower-new`
   writes `<tower dir>/inbox/<id>.json` (`{recipe, words, agent?, area?, task?, as?, at}`,
   `area` from `TOWER_AREA` when set, `task` and `as` from `--task <id>` and `--as lead|worker`,

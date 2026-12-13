@@ -8,7 +8,7 @@ const CONTRACT = [
   "You must ask the person through task.ask, never only in plain text: whenever you end a turn waiting on their answer, first run hc label $HC_TERMINAL_ID \"task.ask=<one plain sentence, under 140 characters>\" (no ids, paths, quotes or dollar signs); first thing next turn: hc label $HC_TERMINAL_ID task.ask= . Ask only when a decision needs them.",
   "Your task's terminals: hc ls --json --label task.id={id} | jq -r '.terminals[].address' (add --all for ended ones); one terminal's labels: hc get <address> | jq .labels. hc ls --json carries no labels; use hc get.",
   "Name your task once you understand it, before your first worker, and again only when its mission changes, never for a step. A name: one to four words, the object first and the kind of work last (\"Parser fuzz review\", \"Invoice export fix\", \"Cache to Redis\"); a verb leads only when it is the work (\"Fix login redirect\"); no filler or pronouns, articles, ids, dates, numbers or words for the process (agents, workers, lead, port, setup); a misheard word in the request is not copied when the right one is plain. Set it with this one line, on any machine (it leaves a name the person gave alone): hc get $HC_TERMINAL_ID | jq -e '.labels[\"task.by\"] // \"\" | test(\"^(raw|llm|eye|lead)$\")' >/dev/null && hc label $HC_TERMINAL_ID \"task.title=<Name>\" task.by=lead . Never rename or move the task's folder.",
-  "Start each worker with the agent command named in the \"Start workers with\" line below, brief on the run line (hc tracks it): hc run --bg --outlive-parent --label task.id={id} --label task.role=worker --name {id}-<role> --cwd <dir> [--on <machine>] <agent command> \"<brief>\". <role>: short, lowercase, unique in the task, and says what the worker works on (snow-gear, api-review), not a step or a counter (port, r7). <dir>: the task's own folder or one under it, never a shared one such as /tmp or a home folder. Address a remote worker as <machine>/{id}-<role>, never the bare name.",
+  "Start each worker with the agent command named in the \"Start workers with\" line below, brief on the run line (hc tracks it): hc run --bg --outlive-parent --label task.id={id} --label task.role=worker --name {id}-<role> --cwd <dir> [--on <machine>] <agent command> \"<brief>\". <role>: short, lowercase, unique in the task, and says what the worker works on (snow-gear, api-review), not a step or a counter (port, r7). <dir>: the task's own folder or one under it (in a project: the project's folder or one under it), never a shared one such as /tmp or a home folder. Address a remote worker as <machine>/{id}-<role>, never the bare name.",
   "Before starting a new worker, reuse an idle worker of the task when its context fits the new work: hc send it the brief. Start a fresh one when it does not, or when the work needs eyes that have not seen it (a cold look).",
   "A worker that will start workers of its own (a sub-lead) is started the same way, with task.id={id} and task.role=worker, never an id or role of its own; its brief says it may start workers and that they get the same two labels.",
   "A brief gives: goal, what the worker owns, what it must not touch, when it is done, a result file path it can write. End it: \"When done or blocked, hc send one plain sentence and the result path to your parent (the parent field of hc get for your own terminal), then finish your turn; if your parent has ended, runs no agent (status null), is a shell or carries task.was=lead, send it to the task's lead instead: hc ls --json --label task.id={id} --label task.role=lead | jq -r '[.terminals[] | select(.status != null)][0].address // empty'; if that prints nothing, to a parent hc get cannot read; with no one, send nothing, keep the result file and say so. You are a worker on task {id}{worker-skill}.\"",
@@ -16,7 +16,7 @@ const CONTRACT = [
   "Wait with hc wait --children any --timeout 100 (under the 120 s tool limit), never poll. On a report, read it and wait again; on blocked, error or exit, hc read that worker and handle it or ask the person. A remote worker's file: hc file read --on <machine> <path>.",
   "Start the last message of every turn with one or two plain sentences, no ids or paths: where the task stands, what happens now. Details after.",
   "At a milestone save a chain link (chains), its next step opening with a plain sentence.",
-  "A task in a project (your first message names the project and your task's folder): before anything else load the project's chain, the chain named after the project's id in its .chains folder (chains), and read its plan page (PLAN.md at the project's root) and its instructions file (AGENTS.md or CLAUDE.md there), each if there (a new project has none yet; the first link saved to the project's chain makes it). Keep your own papers (brief, notes, results) in your task's folder and save your own links in the chain named after your task id, the first right after those reads unless you are a new lead taking over: the task and what you were asked, in a line or two. Workers start in the project's root or under it. When the work is done, save a link to the project's chain and bring the plan page up to date.",
+  "A task in a project (your first message names the project and your task's folder): before anything else load the project's chain, the chain named after the project's id in its .chains folder (chains), and read its plan page (PLAN.md at the project's root) and its instructions file (AGENTS.md or CLAUDE.md there), each if there (a new project has none yet; the first link saved to the project's chain makes it). Keep your own papers (brief, notes, results) in your task's folder and save your own links in the chain named after your task id, the first right after those reads unless you are a new lead taking over: the task and what you were asked, in a line or two. Workers start in the project's root or under it; on another machine in the project's folder there, with the agent command your first message names for it, an agy command's trusted folder (trustedWorkspaces) set to your --cwd (the workers' command in your environment runs only on your own machine). When your first message says the project's memory is on another machine, read it and save links to the project's chain there only, with the lines it gives. When the work is done, save a link to the project's chain and bring the plan page up to date.",
   "A task that outgrows a task (many pieces over weeks that should share one home and one memory): tell the person it should be a project and propose a name for it, through task.ask; never ask them to edit the settings.",
   "When the work is done, say so; leave ending the workers to the person.",
   "A new lead whose first message says the earlier lead still runs: before anything else hc send it this one message: hc send <its address> \"A new lead, $HC_TERMINAL_ID, has taken over this task. Save a chain link with where the task stands, what waits on the person, which workers run and what each was asked, and hc send me only the chain's name. Then stop leading: clear your task.ask, start no more workers, send nothing to the person on your own, and stay to answer my questions. Pass on to the task's lead (now me) all that reaches you about this task: workers' reports, hc's notes on them, a chain's name from the lead before you, and what the person types to you (tell them a new lead leads this task).\" Wait with hc wait <its address> --timeout 100, at most twice, then load that chain (chains), and any chain name passed on to you later.",
@@ -79,7 +79,7 @@ export const DEFAULTS = {
   // Where a task lives when its recipe names no folder: <taskRoot>/<slug>-<task id> on the lead's
   // machine (~ is that machine's home). An area may give its own.
   taskRoot: "~/tasks",
-  // Named homes on one machine that hold several tasks: [{id, label, area, machine?, folder}].
+  // Named homes that hold several tasks, on any machines: [{id, label, area, home?, folders?}] (older: machine?, folder?).
   projects: [],
   doneSignal: "dot",
   // The perf log (perf.js): one line per render and per command in <tower folder>/perf.jsonl.
@@ -95,9 +95,11 @@ const strings = (x) => Array.isArray(x) && x.every((v) => typeof v === "string")
 // A project's id: a folder name, a label value and a chain name (letters, digits, ".", "_", "-");
 // "none" is what move takes for no project.
 export const PROJECT_ID = /^(?!none$)[A-Za-z0-9][\w.-]{0,39}$/;
+const pathOk = (f) => typeof f === "string" && f.trim() !== "";
 const projectOk = (p) => typeof p?.id === "string" && PROJECT_ID.test(p.id) && typeof p.label === "string"
-  && typeof p.area === "string" && (p.machine === undefined || p.machine === null || typeof p.machine === "string")
-  && typeof p.folder === "string" && p.folder.trim() !== "";
+  && typeof p.area === "string" && [p.home, p.machine].every((m) => m == null || typeof m === "string")
+  && (p.folder == null || pathOk(p.folder))
+  && (p.folders === undefined || (p.folders !== null && typeof p.folders === "object" && !Array.isArray(p.folders) && Object.values(p.folders).every(pathOk)));
 // The index of the first project in the wrong shape or with an id an earlier one has, else -1.
 const badProject = (list) => list.findIndex((p, i) => !projectOk(p) || list.findIndex((q) => q?.id === p.id) !== i);
 const argvOk = (x) => strings(x) && x.length > 0;
@@ -1187,7 +1189,7 @@ export function eyeMessage(config, area) {
       "Your tasks are those whose lead has task.area=$TOWER_AREA; a lead without task.area is the area's whose machines (in the settings file \"$TOWER_CONFIG\") hold its machine, else the area with default: true.",
       "New work: start a lead with \"$TOWER_NEW\" --title \"<Name>\" <recipe id> \"<their words>\" [agent id], the recipe one of your area's in \"$TOWER_CONFIG\", chosen by what they asked. Pass their request on whole and unchanged as the words: don't answer, reword or split it; a question in it belongs to the lead. It prints one line of JSON at once (\"starting\": true when the start is under way); on \"ok\": false, give its plain reason. Nothing wakes you when a task ends: never promise to report later; say the lead has started and its row shows the result.",
       "Name every task you start (naming a task you start is not renaming): one to four words, the object first and the kind of work last (\"Parser fuzz review\", \"Invoice export fix\", \"Cache to Redis\"); a verb leads only when it is the work (\"Fix login redirect\"); no filler or pronouns, articles, ids, dates, numbers or words for the process (agents, workers, lead, port, setup); a misheard word in the request is not copied when the right one is plain. When they gave the name, pass their words and add --yours.",
-      "Projects: a project is a named home on one machine holding several tasks; your area's are the projects in \"$TOWER_CONFIG\" whose area is $TOWER_AREA (\"$TOWER_PROJECT\" ls lists them), and a task is in one when its lead has task.project=<project id>. Start new work that belongs to one of them in it: \"$TOWER_NEW\" --project <project id> --title \"<Name>\" <recipe id> \"<their words>\" (the project gives the machine and folder, the recipe the agents); start it loose when none fits, and ask them when unsure. Make a project only when they ask: \"$TOWER_PROJECT\" new <id> --label <Label>. Move a task only on their word: \"$TOWER_PROJECT\" move <task id> <project id | none>.",
+      "Projects: a project is a named home holding several tasks, on any machines; your area's are the projects in \"$TOWER_CONFIG\" whose area is $TOWER_AREA (\"$TOWER_PROJECT\" ls lists them), and a task is in one when its lead has task.project=<project id>. Start new work that belongs to one of them in it: \"$TOWER_NEW\" --project <project id> --title \"<Name>\" <recipe id> \"<their words>\" (the recipe gives the machine and the agents, the project its folder there; use a recipe on the project's home or on this computer); start it loose when none fits, and ask them when unsure. Make a project only when they ask: \"$TOWER_PROJECT\" new <id> --label <Label>. Move a task only on their word: \"$TOWER_PROJECT\" move <task id> <project id | none>.",
       "Asked to rename a task: hc label <lead address> \"task.title=<Name>\" task.by=you .",
       "A task whose lead has ended, or that they want a fresh lead for: \"$TOWER_NEW\" --task <id> <recipe id> \"<their words>\", never a new task (--as worker adds a worker instead).",
       "Work a task already covers: hc send <lead address> \"<their words>\", never --force; if that lead has task.ask set, tell them instead of sending.",
@@ -1349,24 +1351,40 @@ export function checkRequest(req, config, age) {
   return { ok: true, recipe, words, agent: req.agent ?? null, title, by: title ? (req.yours === true ? "you" : "eye") : null, ...(project ? { project } : {}) };
 }
 
-// ── Projects: a named home on one machine holding several tasks (config.projects). A task is in one
-// when its lead carries task.project=<id>; nothing else says so. ──
+// ── Projects: a named home for several tasks (config.projects), on any machines. A task is in one
+// when its lead carries task.project=<id>; nothing else says so. Its memory (PLAN.md, AGENTS.md, the
+// project's chain) is only in its folder on its home machine; a task's own chain and papers are in
+// the project's folder on its lead's machine. ──
 
 export const areaProjects = (config, area) => (config.projects ?? []).filter((p) => p.area === area);
 export const projectOf = (item) => item?.lead?.labels?.["task.project"] || null;
-// Whether a task's lead runs on the project's machine: a task moves only into a project there, so a
-// new lead finds the project's folder where it starts.
-export const sameMachine = (project, item) => (project.machine ?? null) === (item?.lead ? machineOf(item.lead.address) : undefined);
-// Where a project made by Tower lives on its machine.
+// Where a project made by Tower lives on a machine.
 export const projectFolder = (id) => `~/projects/${id}`;
-// A project task's own folder (brief, notes, results): <project folder>/tasks/<slug>-<task id>.
-export const projectTaskFolder = (project, title, id) => {
+// The project's home machine (null: this computer): home, else the older machine key. In the
+// settings "" names this computer, as in a folders key and tower-project's --home "".
+export const projectHome = (p) => (p.home ?? p.machine) || null;
+// Its folder on a machine: folders[<machine>] ("" this computer), else on home the older folder key,
+// else ~/projects/<id> there.
+export const projectFolderOn = (p, machine) =>
+  p.folders?.[machine ?? ""] ?? ((machine ?? null) === projectHome(p) ? p.folder : null) ?? projectFolder(p.id);
+// The machines a project names: home and those with a folder (no folder is made on any other).
+export const projectMachines = (p) => [...new Set([projectHome(p), ...Object.keys(p.folders ?? {}).map((m) => m || null)])];
+// Why a lead on that machine can't be in the project: a server other than home reaches no other
+// machine, so not the memory either. A lead on this computer reaches every machine.
+export function projectStartWhy(p, machine) {
+  const home = projectHome(p);
+  if (!machine || machine === home) return null;
+  return `the project ${p.id} keeps its plan and chain on ${home ?? "this computer"}, which a lead on ${machine} can't reach; start it with a recipe on ${home ? `${home} or on this computer` : "this computer"}`;
+}
+// A project task's own folder (brief, notes, results) on its lead's machine: <project folder>/tasks/<slug>-<task id>.
+export const projectTaskFolder = (project, title, id, machine = projectHome(project)) => {
   const slug = slugOf(title);
-  return `${project.folder.replace(/\/+$/, "")}/tasks/${slug ? `${slug}-` : ""}${id}`;
+  return `${projectFolderOn(project, machine).replace(/\/+$/, "")}/tasks/${slug ? `${slug}-` : ""}${id}`;
 };
-// Makes a project's folder with tasks/ and .chains/ on its machine (~: that machine's home) and
-// prints its path; exits non-zero when it can't.
-export const PROJECT_MKDIR_SCRIPT = 'd="$1"; case "$d" in "~") d="$HOME";; "~/"*) d="$HOME/${d#"~/"}";; esac; mkdir -p "$d/tasks" "$d/.chains" && cd "$d" && pwd';
+// Makes a project's folder with tasks/ and .chains/ on a machine (~: that machine's home), made on
+// first use; prints its real path, node's path there and where the chains script is; exits non-zero
+// when it can't make it.
+export const PROJECT_MKDIR_SCRIPT = 'd="$1"; case "$d" in "~") d="$HOME";; "~/"*) d="$HOME/${d#"~/"}";; esac; mkdir -p "$d/tasks" "$d/.chains" && cd "$d" && pwd -P && { command -v node || echo node; } && echo "$HOME/.agents/skills/chains/chain.mjs"';
 // Prints a project task's folder on its machine ($1 the project's folder, $2 the task id), if there.
 export const PROJECT_TASK_DIR_SCRIPT = 'd="$1"; case "$d" in "~") d="$HOME";; "~/"*) d="$HOME/${d#"~/"}";; esac; for f in "$d/tasks/"*-"$2" "$d/tasks/$2"; do [ -d "$f" ] && { printf "%s" "$f"; exit 0; }; done; exit 1';
 
@@ -1392,9 +1410,10 @@ export function projectCounts(items) {
   return COUNT_WORDS.filter(([id]) => n[id]).map(([id, words]) => ({ id, text: words(n[id]) }));
 }
 
-// The settings file's text with one more project; every other key and project kept as it was.
-// text: the file as read (null: none yet). Gives {ok, text} or {ok: false, why}.
-export function addProjectText(text, project) {
+// The settings file's text with its projects changed by edit(list) (the new list, or {why}); every
+// other key and project kept as it was. text: the file as read (null: none yet). Gives {ok, text} or
+// {ok: false, why}.
+export function editProjectsText(text, edit) {
   let own = {};
   if (text != null && text.trim() !== "") {
     try {
@@ -1405,8 +1424,8 @@ export function addProjectText(text, project) {
   }
   if (!own || typeof own !== "object" || Array.isArray(own)) return { ok: false, why: "the settings file is not a JSON object; nothing was written" };
   if (own.projects !== undefined && !Array.isArray(own.projects)) return { ok: false, why: "projects in the settings file is not a list; nothing was written" };
-  if ((own.projects ?? []).some((p) => p?.id === project.id)) return { ok: false, why: `the project id "${project.id}" is taken` };
-  const projects = [...(own.projects ?? []), project];
+  const projects = edit(own.projects ?? []);
+  if (!Array.isArray(projects)) return { ok: false, ...projects };
   // A list in the wrong shape is dropped whole (parseConfig): the new project would never show.
   const bad = badProject(projects);
   if (bad >= 0) {
@@ -1414,9 +1433,17 @@ export function addProjectText(text, project) {
   }
   return { ok: true, text: `${JSON.stringify({ ...own, projects }, null, 2)}\n` };
 }
+// One more project.
+export const addProjectText = (text, project) => editProjectsText(text, (list) =>
+  list.some((p) => p?.id === project.id) ? { why: `the project id "${project.id}" is taken` } : [...list, project]);
+// A project's folder on one machine (null: this computer, the key "").
+export const projectFolderText = (text, id, machine, folder) => editProjectsText(text, (list) =>
+  list.some((p) => p?.id === id) ? list.map((p) => (p?.id === id ? { ...p, folders: { ...p.folders, [machine ?? ""]: folder } } : p))
+    : { why: `there is no project "${id}" in the settings file; nothing was written` });
 
 // tower-project's request {projects: {do, ...}, by}: by is the asking Eye's TOWER_AREA, which acts on
-// its own area only. new: {id, label, area?, machine?, folder?}; ls: {area?}; move: {task, to}.
+// its own area only. new: {id, label, area?, home?, folder?}; folder: {id, machine, folder}; ls:
+// {area?}; move: {task, to}. new and folder give the machine and folder to make there.
 // Gives what to do, checked, or {ok: false, why}.
 export function checkProjectRequest(r, by, config, items, age) {
   if (!r || typeof r !== "object") return { ok: false, why: "not a request: it is not a JSON object" };
@@ -1437,13 +1464,21 @@ export function checkProjectRequest(r, by, config, items, age) {
     const areaConfig = config.areas.find((a) => a.id === area);
     if (!areaConfig) return { ok: false, why: `there is no area "${area}"; the settings have ${config.areas.map((a) => a.id).join(", ")}` };
     if (!mine(area)) return { ok: false, why: `${areaLabel(config, area)} is another area; this is ${areaLabel(config, by)}'s Eye` };
-    const machine = r.machine === undefined ? homeMachine(areaConfig) : r.machine || null;
-    const folder = typeof r.folder === "string" && r.folder.trim() ? r.folder.trim() : projectFolder(id);
-    // Only a path every machine reads the same way: absolute, ~ or ~/…; never a home folder or / itself
-    // (every lead of the project would start there), nor one that climbs with "..".
-    if (!/^(\/|~$|~\/)/.test(folder) || /(^|\/)\.\.(\/|$)/.test(folder)) return { ok: false, why: `the folder ${folder} is not an absolute path or one under ~/` };
-    if (HOME_FOLDER.test(folder) || /^\/+$/.test(folder)) return { ok: false, why: `the folder ${folder} is a home folder or /; a project needs a folder of its own` };
-    return { ok: true, do: "new", project: { id, label, area, ...(machine ? { machine } : {}), folder } };
+    const machine = r.home === undefined ? homeMachine(areaConfig) : r.home || null;
+    const given = typeof r.folder === "string" && r.folder.trim() ? r.folder.trim() : null;
+    const folder = given ?? projectFolder(id);
+    const bad = folderWhy(folder);
+    if (bad) return { ok: false, why: bad };
+    return { ok: true, do: "new", machine, folder, project: { id, label, area, ...(machine ? { home: machine } : {}), ...(given ? { folders: { [machine ?? ""]: given } } : {}) } };
+  }
+  if (r.do === "folder") {
+    const project = config.projects.find((p) => p.id === r.id);
+    if (!project) return { ok: false, why: `there is no project "${r.id}"; the settings have ${config.projects.map((p) => p.id).join(", ") || "none"}` };
+    if (!mine(project.area)) return { ok: false, why: `the project ${project.id} is in ${areaLabel(config, project.area)}; this is ${areaLabel(config, by)}'s Eye` };
+    const folder = typeof r.folder === "string" ? r.folder.trim() : "";
+    const bad = folderWhy(folder);
+    if (bad) return { ok: false, why: bad };
+    return { ok: true, do: "folder", project, machine: r.machine || null, folder };
   }
   if (r.do === "move") {
     const item = items.find((i) => i.taskId && (i.taskId === r.task || i.ids?.includes(r.task)));
@@ -1453,12 +1488,18 @@ export function checkProjectRequest(r, by, config, items, age) {
     if (r.to !== "none" && r.to != null && !project) return { ok: false, why: `there is no project "${r.to}"; the settings have ${config.projects.map((p) => p.id).join(", ") || "none"}` };
     if (project && project.area !== item.area) return { ok: false, why: `the project ${project.id} is in ${areaLabel(config, project.area)}; task ${r.task} is in ${areaLabel(config, item.area)}` };
     if (!item.lead || item.leadGone) return { ok: false, why: `task ${r.task}'s lead has ended: give it a new lead first` };
-    if (project && !sameMachine(project, item)) {
-      return { ok: false, why: `the project ${project.id} is on ${project.machine ?? "this computer"}; task ${r.task}'s lead runs on ${machineOf(item.lead.address) ?? "this computer"}` };
-    }
     return { ok: true, do: "move", item, project, pairs: [`task.project=${project?.id ?? ""}`] };
   }
-  return { ok: false, why: `"${r.do}" is not new, ls or move` };
+  return { ok: false, why: `"${r.do}" is not new, folder, ls or move` };
+}
+
+// A project's folder as tower-project takes it: only a path every machine reads the same way
+// (absolute, ~ or ~/…), never a home folder or / itself (every lead of the project would start
+// there), nor one that climbs with "..". Gives why not, or null.
+function folderWhy(folder) {
+  if (!/^(\/|~$|~\/)/.test(folder) || /(^|\/)\.\.(\/|$)/.test(folder)) return `the folder ${folder || "(none)"} is not an absolute path or one under ~/`;
+  if (HOME_FOLDER.test(folder) || /^\/+$/.test(folder)) return `the folder ${folder} is a home folder or /; a project needs a folder of its own`;
+  return null;
 }
 
 // tower-project ls: one line per project, its tasks counted among the items.
@@ -1466,7 +1507,10 @@ export function projectsText(config, projects, items, word = "this computer") {
   if (!projects.length) return "No projects";
   return projects.map((p) => {
     const n = items.filter((i) => i.taskId && projectOf(i) === p.id && i.area === p.area).length;
-    return `${p.id} · ${p.label} · ${areaLabel(config, p.area)} · ${p.machine ?? word} · ${p.folder} · ${n} task${n === 1 ? "" : "s"}`;
+    const home = projectHome(p);
+    // Home first; then each other machine with a folder of its own.
+    const elsewhere = Object.keys(p.folders ?? {}).filter((m) => (m || null) !== home).map((m) => ` · ${m || word} ${p.folders[m]}`).join("");
+    return `${p.id} · ${p.label} · ${areaLabel(config, p.area)} · ${home ?? word} · ${projectFolderOn(p, home)}${elsewhere} · ${n} task${n === 1 ? "" : "s"}`;
   }).join("\n");
 }
 
@@ -1523,10 +1567,10 @@ export function skillCheck(skill, eye = false) {
 // over: a line after the recipe's rules (a new lead taking over a task, joinMessage).
 // worker: what $TOWER_WORKER holds (main.js workerCommand): the worker script, which also trusts an
 // agy worker's folder for its session, or the argv as text when the script could not be written.
-// place: a project task's {project, root, folder} (the lead starts in root; its papers go in folder).
+// place: a project task's place (projectLine): the lead starts in root; its papers go in folder.
 export function firstMessage(recipe, config, id, words, skillHere = Boolean(config.skill), over = null, worker = null, place = null) {
-  const rules = [...(recipe.rules ?? []), ...(over ? [over] : []), ...(place ? [projectLine(place)] : [])];
   const agent = workerAgent(config, recipe);
+  const rules = [...(recipe.rules ?? []), ...(over ? [over] : []), ...(place ? [projectLine(place, agent.argv)] : [])];
   const argv = shellQuote(agent.argv);
   // The script (it trusts an agy worker's folder) exists only on the lead's machine: elsewhere the argv.
   const script = worker && worker !== argv && needsTrust(agent.argv);
@@ -1536,9 +1580,26 @@ export function firstMessage(recipe, config, id, words, skillHere = Boolean(conf
   return [...rules, ...body, `Task: ${words}`].join("\n");
 }
 
-// The line that tells a lead its task is in a project: the project, its root, the task's own folder.
-export const projectLine = ({ project, root, folder }) =>
-  `This task is in the project ${JSON.stringify(project.label)} (id ${project.id}), at ${root}; its chain is ${project.id} there. Your task's folder, for your own papers: ${folder}.`;
+// The lines that tell a lead its task is in a project: the project, its root on the lead's machine,
+// the task's own folder. away: the project's home {machine, root, node, chain} when the lead is not on
+// it (only a lead on this computer, which reaches it through hc): the exact lines for its memory there.
+// others: [{machine, folder}], the project's folders on the other machines, for workers (their agent
+// command spelled out: $TOWER_WORKER is a script on the lead's machine only).
+export function projectLine({ project, root, folder, away = null, others = [] }, workerArgv = null) {
+  const q = (s) => shellQuote([s]);
+  const lines = [away
+    ? `This task is in the project ${JSON.stringify(project.label)} (id ${project.id}), at ${root} on this machine, where your task's own chain is saved. Your task's folder, for your own papers: ${folder}.`
+    : `This task is in the project ${JSON.stringify(project.label)} (id ${project.id}), at ${root}; its chain is ${project.id} there. Your task's folder, for your own papers: ${folder}.`];
+  if (away) {
+    const on = `--on ${q(away.machine)}`;
+    const run = `hc exec ${on} --cwd ${q(away.root)} -- ${q(away.node)} ${q(away.chain)}`;
+    lines.push(`The project's memory is on ${away.machine} only, at ${away.root}: use these lines for it, never a copy here. Its plan: hc file read ${on} ${q(`${away.root}/PLAN.md`)}. Its instructions: hc file read ${on} ${q(`${away.root}/AGENTS.md`)} (else CLAUDE.md). Its chain: ${run} context ${project.id}. A link to its chain: write the link to a file, then ${run.replace("hc exec", "hc exec -i")} save ${project.id} --next "<next step>" < <that file>.`);
+  }
+  for (const o of others) {
+    lines.push(`On ${o.machine} the project's folder is ${o.folder}: start a worker there with --on ${q(o.machine)} --cwd ${q(o.folder)} (or a folder under it)${workerArgv ? ` and the agent command ${shellQuote(trustArgv(workerArgv, o.folder))}` : ""}.`);
+  }
+  return lines.join("\n");
+}
 
 // Text from the composer: a run of whitespace with a line break in it becomes one space, so
 // pasted lines don't run together.
