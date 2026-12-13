@@ -1,4 +1,4 @@
-// node names.test.mjs: names in Herdr's own screens (model.wantedNames, tower-names) and an area's Eye
+// node names.test.mjs: names in Herdr's own screens (model.wantedNames) and an area's Eye
 // without a click (model.checkEyeRequest, tower-eye). Made-up spaces: Herdr's own names, names we set,
 // a name someone typed (a converted space), two tasks in one space, another machine, an Eye, an Eye
 // started by hand; and both scripts' requests and answers through a made-up inbox.
@@ -113,16 +113,6 @@ assert.deepEqual(model.nameChanges(all).filter((c) => ["sp2", "sp4", "tb6"].incl
 assert.deepEqual(model.wantedNames({ terms, spaces: spaceList, items, only: "Billing" }).map((s) => s.id), ["sp2"]);
 assert.deepEqual(model.wantedNames({ terms, spaces: spaceList, items, only: "work-vps/sp6" }).map((s) => s.id), ["work-vps/sp6"]);
 
-// The dry run's text: old → new; a typed name shows both outcomes side by side.
-const dry = model.namesText(wanted);
-assert.ok(dry.includes('sp1  "~/shop"  →  "Invoice CSV export"\n  tab tb1  "1"  →  "lead"'), dry);
-assert.ok(dry.includes('sp2  "Billing"  kept: "Billing"  |  with --named: "Billing schema check"\n  tab tb4  "1"  →  "lead · Billing schema check"  |  with --named: "lead"'), dry);
-assert.ok(dry.includes('sp5  "shared"  kept: 2 tasks live there'), dry);
-assert.ok(dry.includes('  tab tb6  "Mine"  kept: "Mine"  |  with --named: "lead"'), dry);
-assert.ok(dry.endsWith("Dry run: nothing changed. tower-names --apply renames 3 spaces and 8 tabs. 3 names someone typed stay; --named gives them the name shown."), dry.split("\n").pop());
-assert.ok(model.namesText(wanted, { apply: true, failed: 2 }).includes("Renamed 9 of 11; 2 could not be labelled."));
-assert.equal(model.namesText([]), "No space holds a task.\nDry run: nothing changed. tower-names --apply renames 0 spaces and 0 tabs.");
-
 // ── tower-eye's request ──
 const config = { ...model.DEFAULTS, areas: [{ id: "Work", label: "Work" }, { id: "Personal", label: "Personal", default: true }, { id: "Investing", label: "Investing", eye: false }] };
 const eyes = [
@@ -166,10 +156,6 @@ async function script(name, args, answer, env = {}) {
   const code = await new Promise((r) => child.on("exit", r));
   return { request, out, code };
 }
-const n1 = await script("tower-names", [], { ok: true, text: "sp1 ...\nDry run: nothing changed." });
-assert.deepEqual([n1.request.names, n1.out, n1.code], [{ apply: false, named: false }, "sp1 ...\nDry run: nothing changed.\n", 0]);
-const n2 = await script("tower-names", ["--apply", "--named", "--space", 'Billing "old"'], { ok: false, why: "1 label call failed", text: "…" });
-assert.deepEqual([n2.request.names, n2.code], [{ apply: true, named: true, space: 'Billing "old"' }, 1]);
 const e1 = await script("tower-eye", ["start", "--area", "Work"], { ok: true, address: "t9", text: "Started Work's Eye: t9." });
 assert.deepEqual([e1.request.eye, e1.out, e1.code], [{ do: "start", area: "Work" }, "Started Work's Eye: t9.\n", 0]);
 const e2 = await script("tower-eye", [], { ok: true, text: "Work: none" }, { TOWER_AREA: "Work" });
@@ -190,7 +176,7 @@ for (const args of [["--yours", "work-lead", "w"], ["--title", "", "work-lead", 
 }
 const e3 = await script("tower-eye", ["end"], { ok: false, why: "no" });
 assert.deepEqual([e3.request.eye, e3.code], [{ do: "end" }, 1]);
-for (const [name, args] of [["tower-names", ["--nope"]], ["tower-eye", ["stop"]], ["tower-eye", ["--area"]]]) {
+for (const [name, args] of [["tower-eye", ["stop"]], ["tower-eye", ["--area"]]]) {
   const code = await new Promise((r) => spawn(new URL(`./mods/agent-tower/${name}`, import.meta.url).pathname, args).on("exit", r));
   assert.equal(code, 2, `${name} ${args.join(" ")}`);
 }
@@ -199,7 +185,7 @@ for (const [name, args] of [["tower-names", ["--nope"]], ["tower-eye", ["stop"]]
 {
   const want = (ts, sps) => model.wantedNames({ terms: ts, spaces: sps, items: model.workItems(ts, new Map(), sps) });
   const raw = "so garden plan task - i want to sort the seed list into a planting calendar - we will ";
-  // Our label holds the name as we sent it; Herdr stored it trimmed. Still ours: it follows the namer's title.
+  // Our label holds the name as we sent it; Herdr stored it trimmed. Still ours: it follows the title.
   const ts = [lead("t1", "j1", "Garden planting calendar", "sp1", "tb1", { "task.by": "llm", "tower.space-name": raw, "tower.tab-name": `lead · ${raw}` })];
   const w = want(ts, [space("sp1", raw.trim(), true, [["tb1", `lead · ${raw.trim()}`, true]])]);
   assert.deepEqual([w[0].state, w[0].to, w[0].tabs[0].state, w[0].tabs[0].to], ["change", "Garden planting calendar", "change", "lead"]);
@@ -208,7 +194,6 @@ for (const [name, args] of [["tower-names", ["--nope"]], ["tower-eye", ["stop"]]
   const w2 = want(born, [space("sp2", "New task", true, [["tb2", "lead", true]])]);
   assert.deepEqual([w2[0].state, w2[0].tabs[0].state], ["wait", "same"]);
   assert.deepEqual(model.nameChanges(w2), []);
-  assert.ok(model.namesText(w2).includes('sp2  "New task"  kept until the task has its title'));
   // Even in a space someone named, a raw title never goes into the lead's tab.
   const w3 = want([lead("t3", "j3", raw, "sp3", "tb3", { "task.by": "raw", "tower.tab-name": "lead" })], [space("sp3", "Trips", true, [["tb3", "lead", true]])]);
   assert.equal(w3[0].tabs[0].to, "lead");
@@ -287,34 +272,29 @@ for (const [name, args] of [["tower-names", ["--nope"]], ["tower-eye", ["stop"]]
   assert.deepEqual(model.oldLeadPairs({ lead: { ...shell, status: "idle", labels: { ...shell.labels, "task.ask": "Which beds get beans?" } }, leadGone: false }),
     ["task.role=worker", "task.ask=", "task.was=lead"], "still an agent: a worker, its question cleared");
   assert.equal(model.oldLeadPairs({ lead: { ...shell, state: "finished" }, leadGone: true }), null, "an ended terminal keeps its labels");
-  // First messages: with the skill one line more than a start's; without, the full contract; a worker's says where to report.
-  // The old lead's agent has ended (a shell): the message says so; still running: it names its address on that machine.
-  const withSkill = model.joinMessage(recipe, config, item, "lead", "make a planting calendar", true);
-  assert.equal(withSkill, 'You are the new lead of task g1, "Garden plan", taking over from its earlier lead, which has ended.\nLead task g1 with the tower skill (questions to me go through task.ask): make a planting calendar');
+  // First messages: the facts of the start, the skill says the rest. The old lead's agent has ended (a
+  // shell): said so; still running: its address on that machine and the skill's handover command.
+  const first = (it, words = "w") => model.joinMessage(recipe, it, "lead", words, { folder: "/home/me/tasks/garden-plan-g1" });
+  assert.equal(first(item, "make a planting calendar"), 'You lead task g1 with the tower skill.\nYou are the new lead of task g1, "Garden plan", taking over from its earlier lead, which has ended.\nYour folder: /home/me/tasks/garden-plan-g1.\nTask: make a planting calendar');
   const running = { ...item, lead: { ...shell, status: "idle" } };
-  assert.equal(model.joinMessage(recipe, config, running, "lead", "make a planting calendar", true),
-    'You are the new lead of task g1, "Garden plan", taking over from its earlier lead t1, which still runs: get its handover first.\nLead task g1 with the tower skill (questions to me go through task.ask): make a planting calendar');
-  assert.ok(model.joinMessage(recipe, config, { ...item, lead: { ...shell, address: "vps/t1", status: "idle" } }, "lead", "w", true).includes("earlier lead t1, which still runs"), "a remote lead: its address on its machine");
-  assert.ok(model.joinMessage(recipe, config, { ...running, leadGone: true }, "lead", "w", true).includes("earlier lead, which has ended."), "a gone lead");
+  const ask = `ask it for the handover first: ${model.TOWER} handover t1`;
+  assert.equal(first(running).split("\n")[1], `You are the new lead of task g1, "Garden plan", taking over from its earlier lead t1, which still runs: ${ask}`);
+  assert.ok(first({ ...item, lead: { ...shell, address: "vps/t1", status: "idle" } }).includes(`earlier lead t1, which still runs: ${ask}`), "a remote lead: its address on its machine, in the command too");
+  assert.ok(first({ ...running, leadGone: true }).includes("earlier lead, which has ended."), "a gone lead");
   // A blocked lead waits on the person: hc send refuses it, and --force would answer its prompt.
-  assert.equal(model.joinMessage(recipe, config, { ...item, lead: { ...shell, status: "blocked" } }, "lead", "w", true).split("\n")[0],
+  assert.equal(first({ ...item, lead: { ...shell, status: "blocked" } }).split("\n")[1],
     'You are the new lead of task g1, "Garden plan", taking over from its earlier lead t1, which is blocked on the person: send it nothing now.');
   // An error is not the person's: hc send reaches it, so it gets the handover.
-  assert.ok(model.joinMessage(recipe, config, { ...item, lead: { ...shell, status: "error" } }, "lead", "w", true).startsWith(
-    'You are the new lead of task g1, "Garden plan", taking over from its earlier lead t1, which still runs: get its handover first.\n'), "error");
+  assert.ok(first({ ...item, lead: { ...shell, status: "error" } }).includes(`which still runs: ${ask}`), "error");
   // The earlier lead's question (the mod clears it) travels in the first message, as data, on every path.
-  const asking = (lead) => model.joinMessage(recipe, config, { ...item, lead: { ...lead, labels: { ...lead.labels, "task.ask": ' Which beds get "beans"? ' } } }, "lead", "w", true).split("\n");
+  const asking = (lead) => first({ ...item, lead: { ...lead, labels: { ...lead.labels, "task.ask": ' Which beds get "beans"? ' } } }).split("\n");
   for (const lead of [shell, { ...shell, status: "idle" }, { ...shell, status: "blocked" }]) {
-    assert.equal(asking(lead)[1], 'The earlier lead\'s question to the person, unanswered: "Which beds get \\"beans\\"?"', String(lead.status));
+    assert.equal(asking(lead)[2], 'The earlier lead\'s question to the person, unanswered: "Which beds get \\"beans\\"?"', String(lead.status));
   }
-  assert.equal(model.joinMessage(recipe, config, { ...item, lead: { ...shell, labels: { ...shell.labels, "task.ask": "" } } }, "lead", "w", true).split("\n").length, 2, "no question: no line");
-  const fullRunning = model.joinMessage(recipe, config, running, "lead", "w", false);
-  assert.ok(fullRunning.startsWith('You are the new lead of task g1, "Garden plan", taking over from its earlier lead t1, which still runs') && fullRunning.includes("A new lead, $HC_TERMINAL_ID, has taken over this task."), "without the skill: the handover rules too");
-  const full = model.joinMessage(recipe, config, item, "lead", "make a planting calendar", false);
-  assert.ok(full.startsWith("You are the new lead of task g1") && full.includes("You lead task g1.") && full.endsWith("Task: make a planting calendar"));
-  const w = model.joinMessage(recipe, config, item, "worker", "water the beans", true);
-  assert.ok(w.startsWith('You are a worker on task g1, "Garden plan"; use the tower skill if you have it.') && w.includes("report to the task's lead of the moment (hc ls --json --label task.id=g1 --label task.role=lead | jq -r '[.terminals[] | select(.status != null)][0].address // empty')") && w.includes("when that prints nothing, send nothing: keep the result file") && w.endsWith("Task: water the beans"), w);
-  for (const words of ["Do exactly the task below", "Start no other agents unless it says so", "--label task.id=g1 --label task.role=worker", "Put long answers in a result file"]) assert.ok(w.includes(words), words);
+  assert.equal(first({ ...item, lead: { ...shell, labels: { ...shell.labels, "task.ask": "" } } }).split("\n").length, 4, "no question: no line");
+  // A worker added from the list: the skill, and the command it reports with.
+  const w = model.joinMessage(recipe, item, "worker", "water the beans");
+  assert.equal(w, `You are a worker on task g1, "Garden plan", with the tower skill.\nWhen done or blocked, report with: ${model.REPORT} "<one plain sentence> <result file path>", then finish your turn.\nTask: water the beans`);
   // findJoined: the live terminal in a new tab of that space, not one the task had.
   const join = { space: "sp1", machine: null, tabsBefore: new Set(["tb1"]), members: new Set(["t1", "t2"]) };
   const sps = [space("sp1", "Garden plan", true, [["tb1", "lead", true], ["tb2", "lead", true]])];

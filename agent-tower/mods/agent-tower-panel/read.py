@@ -587,6 +587,24 @@ def turns_of(path, tail):
     return out[-TURNS_MAX:], epoch(earliest)
 
 
+# A run line without the `env K=V ...` in front (the tower skill's spawn starts workers that way). A
+# spawn --agent leaves the agent's words in TOWER_AGENT; for agy its run line is an sh -c that hides
+# them, so those words stand in, with -i before the brief (the last word) as agy takes it.
+def unwrapped(argv):
+    if not argv or os.path.basename(argv[0]) != "env":
+        return argv
+    i, agent = 1, None
+    while i < len(argv) and "=" in argv[i] and not argv[i].startswith("-"):
+        key, value = argv[i].split("=", 1)
+        agent = value if key == "TOWER_AGENT" else agent
+        i += 1
+    rest = argv[i:]
+    words = (agent or "").split()
+    if words and rest[:2] == ["sh", "-c"] and len(rest) >= 5 and os.path.basename(words[0]) in AGY_NAMES:
+        return [w for w in words if w != "-i"] + ["-i", rest[-1]]
+    return rest
+
+
 def program_named(argv):
     name = os.path.basename(argv[0]) if argv else ""
     return name if name in ("claude", "codex", "pi") else None
@@ -729,7 +747,7 @@ def agy_ended(argv, cwd, created, finished):
 RESTART_SLACK = 15
 SESSION_ID = re.compile(r"[0-9A-Za-z][0-9A-Za-z-]{0,63}")
 # The first messages Tower and the skill give a worker: a brief's last sentence, or the list's first line.
-WORKER_END = re.compile(r"You are a worker on task [A-Za-z0-9_-]+(?:; use the [\w.-]+ skill if you have it)?\.\s*$")
+WORKER_END = re.compile(r"You are a worker on task [A-Za-z0-9_-]+(?:; use the [\w.-]+ skill(?: if you have it)?)?\.\s*$")
 WORKER_START = re.compile(r'^\s*You are a worker on task [A-Za-z0-9_-]+, "')
 
 
@@ -867,7 +885,7 @@ def turns_request(req):
     terminals, folders, ended = {}, {}, set()
     open_prefetch([p for spec in req.get("terminals") or [] if spec.get("pid") for p in tree(spec["pid"])])
     for spec in req.get("terminals") or []:
-        argv = spec.get("argv") or []
+        argv = unwrapped(spec.get("argv") or [])
         # Ended (finished_s and created_s: seconds ago on the caller's clock): found by folder and time.
         if spec.get("finished_s") is not None and spec.get("created_s") is not None and spec.get("cwd") and "--session" not in argv:
             program = spec.get("program") or program_named(argv)
@@ -898,6 +916,12 @@ TASK_NAMED = re.compile(r"\bon task `?([A-Za-z0-9_-]+)")
 TASK_HEAD = {"claude": 65536, "pi": 65536, "codex": 262144, "agy": 16384}
 TASKS_SINCE = 30 * 86400
 RUN_NAME = re.compile(r"--name[= ]+([A-Za-z0-9_.-]+)(?= |$)")
+# The tower skill's spawn: `tower.mjs spawn <role> ... "<brief>"` names the worker <task>-<role>, the
+# task its lead's (or sub-lead's) first message names; the brief it adds starts at SPAWN_END.
+SPAWN = "tower.mjs spawn "
+SPAWN_ROLE = re.compile(r"([a-z][a-z0-9-]*)(?= |$)")
+SPAWN_END = re.compile(r"\s*When done or blocked, report with: .*$", re.S)
+LEAD_TASK = re.compile(r"\b(?:lead|on) task `?([A-Za-z0-9_-]+)")
 
 
 # The first message, the cwd and the session id, from the first `size` bytes.
@@ -945,28 +969,46 @@ def strings(x):
             yield from strings(v)
 
 
+# The task a transcript's agent leads or works on, from its first message.
+def task_of(path):
+    text, _ = opening(path, TASK_HEAD[program_of(path)])
+    m = LEAD_TASK.search(text or "")
+    return m.group(1) if m else None
+
+
 # {command: name} from the `hc run ... --label task.id=<id> --name <name> ... "<brief>"` lines
-# of every transcript here that names one of these ids that way.
+# of every transcript here that names one of these ids that way, and from the tower skill's
+# `tower.mjs spawn <role> ... "<brief>"` lines of the transcripts that lead one of these tasks.
 def run_names(paths, ids):
     if not paths or not ids:
         return {}
     try:
-        hits = subprocess.run(["grep", "-lF"] + [a for i in ids for a in ("-e", f"task.id={i}")] + ["--"] + paths,
+        hits = subprocess.run(["grep", "-lF", "-e", SPAWN] + [a for i in ids for a in ("-e", f"task.id={i}")] + ["--"] + paths,
                               capture_output=True, text=True, timeout=20).stdout.splitlines()
     except (OSError, subprocess.SubprocessError):
         return {}
     names = {}
     for path in hits:
+        task = False
         with open(path, "rb") as f:
             for line in f:
-                if b"--name" not in line or b"task.id=" not in line:
+                spawns = SPAWN.encode() in line
+                if not spawns and (b"--name" not in line or b"task.id=" not in line):
                     continue
                 try:
                     d = json.loads(line)
                 except ValueError:
                     continue
+                if spawns and task is False:
+                    task = task_of(path)
                 for text in strings(d):
                     text = loose(text)
+                    if spawns and task in ids:
+                        parts = text.split(SPAWN)[1:]
+                        for part in parts:
+                            role = SPAWN_ROLE.match(part)
+                            if role:
+                                names[text if len(parts) == 1 else part] = f"{task}-{role.group(1)}"
                     runs = text.split("hc run ")[1:]
                     for run in runs:
                         name = RUN_NAME.search(run)
@@ -992,18 +1034,21 @@ def tasks_request(req):
         named = TASK_NAMED.search(text or "")
         if not named or (ids and named.group(1) not in ids):
             continue
-        brief = HC_FROM.search(text)
-        found.append((path, named.group(1), loose(brief.group(2) if brief else text)[:100], meta))
+        said = HC_FROM.search(text)
+        said = said.group(2) if said else text
+        # A spawned worker's brief without the ending spawn added (its lead's spawn line has none).
+        core = loose(SPAWN_END.sub("", said))[:100] if SPAWN_END.search(said) else None
+        found.append((path, named.group(1), loose(said)[:100], core, meta))
     names = run_names(paths, {f[1] for f in found})
     out = []
-    for path, task, brief, meta in found:
+    for path, task, brief, core, meta in found:
         entry = turns_entry(path, since, have, 0)
         first, last = first_ago(path, 0), last_ago(path)
         entry.update({
             "task": task, "cwd": meta["cwd"], "session": meta["session"] or os.path.basename(path)[:-6],
             "first": None if first is None else round(NOW - first, 3), "last": None if last is None else round(NOW - last, 3),
         })
-        name = next((n for run, n in names.items() if brief and brief in run), None)
+        name = next((n for run, n in names.items() if (brief and brief in run) or (core and core in run)), None)
         if name:
             entry["name"] = name
         out.append(entry)

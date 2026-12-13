@@ -323,6 +323,11 @@ const plain = room();
 cIn(plain, "c-lead", 3590, 300, said);
 cIn(plain, "c-worker", 3000, 20, WORKS);
 assert.equal(asLead(plain, { named: "c-lead" })?.session, "c-lead", "the plain case; a worker written later does not count");
+// A worker the skill's spawn started: its brief ends "…; use the tower skill." It does not count either.
+const spawned = room();
+cIn(spawned, "c-lead", 3590, 300, said);
+cIn(spawned, "c-spawned", 3000, 20, "Count the bats.\n\nWhen done or blocked, report with: node ~/.agents/skills/tower/tower.mjs report \"<one plain sentence> <result file path>\", then finish your turn. You are a worker on task k1; use the tower skill.");
+assert.equal(asLead(spawned, { named: "c-lead" })?.session, "c-lead", "a spawned worker written later does not count");
 // No exit line: only an agent that died at work (written just before the quit).
 assert.equal(asLead(plain), null, "no exit line, and it had gone quiet 4 minutes before the quit");
 const crash = room();

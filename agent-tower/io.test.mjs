@@ -33,7 +33,7 @@ async function copy({ draw = true } = {}) {
   const cx = { focus_handle: () => ({ focus() {} }), notify() { notified++; }, stop_propagation() {},
     spawn(f) { Promise.resolve().then(() => f(cx)).catch(() => {}); },
     timer: { every: (ms, f) => (timers.push({ ms, f, next: clock + ms }), { cancel() {} }),
-      // Only the namer's wait runs here (fx.afterRuns); Herdr's other one-shot timers stay off as before.
+      // One-shot timers run only when a test asks (fx.afterRuns).
       after: (ms, f) => {
         if (globalThis.__fx.afterRuns) timers.push({ ms, f, next: clock + ms, once: true });
         return { cancel() {} };
@@ -306,7 +306,6 @@ const answered = (fx, id) => fx.files[`${OUTBOX}/${id}.json`] ?? null;
 }
 // Names in Herdr's own screens: the inbox holder sets the names that are ours, each label first;
 // a name someone typed afterwards is never set again; while the name is ours, it follows the title.
-// tower-names' dry run changes nothing.
 {
   const fx = world();
   const t1 = { address: "t1", state: "live", status: "idle", program: { agent: true, name: "Claude Code" },
@@ -341,15 +340,6 @@ const answered = (fx, id) => fx.files[`${OUTBOX}/${id}.json`] ?? null;
   v.render(cx);
   await tick(2500);
   assert.deepEqual(labelled(), ["t1 tower.space-name=Better made-up plan"]);
-  // tower-names: a dry run answers with the mapping and changes nothing.
-  fx.fixture.spaces = [{ id: "sp1", name: "My plan", named: true, machine: null, active: true, tabs: [{ id: "tb1", name: "Mine", named: true }] }];
-  v.render(cx);
-  fx.hcCalls = [];
-  fx.files[`${INBOX}/req-names.json`] = JSON.stringify({ names: { apply: false, named: false }, at: clock });
-  await batch([`${INBOX}/req-names.json`]);
-  const a = JSON.parse(answered(fx, "req-names"));
-  assert.ok(a.ok && a.text.includes('sp1  "My plan"  kept: "My plan"  |  with --named: "Better made-up plan"\n  tab tb1  "Mine"  kept: "Mine"  |  with --named: "lead"'), a.text);
-  assert.deepEqual(labelled(), [], "a dry run labels nothing");
 }
 // tower-eye: start answers with the Eye's address once it is labelled; status lists each area.
 {
@@ -371,10 +361,10 @@ const answered = (fx, id) => fx.files[`${OUTBOX}/${id}.json`] ?? null;
   await batch([`${INBOX}/req-st.json`]);
   assert.equal(JSON.parse(answered(fx, "req-st")).text, "Work: none\nPersonal: t4, idle");
 }
-// A start never names the space with the words typed: with no title (the namer gave none) "New task"
-// and "lead" at birth, recorded as ours in the lead's one label call, in a folder of its own
-// (<taskRoot>/<id>: never a slug of the words, never the shown space's); the space takes the namer's
-// title when it comes.
+// A start never names the space with the words typed: with no title "New task" and "lead" at birth,
+// recorded as ours in the lead's one label call, in a folder of its own (<taskRoot>/<slug of the first
+// words>-<id>, never the shown space's), and the lead is told to name it once; the space takes the
+// title the person gives it.
 {
   const fx = world();
   const { v, cx, tick, batch } = await copy();
@@ -389,8 +379,9 @@ const answered = (fx, id) => fx.files[`${OUTBOX}/${id}.json`] ?? null;
   assert.ok(a.ok && a.starting, JSON.stringify(a));
   const [cmd, args] = fx.runs.find((r) => r[0] === "space.new");
   assert.equal(cmd, "space.new");
-  assert.deepEqual([args.name, args.tab, args.folder], ["New task", "lead", `/home/me/tasks/${a.task}`]);
-  assert.deepEqual(fx.made, [[null, `~/tasks/${a.task}`]], "made on the lead's machine");
+  assert.deepEqual([args.name, args.tab, args.folder], ["New task", "lead", `/home/me/tasks/so-garden-plan-task-${a.task}`]);
+  assert.deepEqual(fx.made, [[null, `~/tasks/so-garden-plan-task-${a.task}`]], "made on the lead's machine");
+  assert.ok(args.task.includes(`The task has no name yet: name it once you understand it (node ~/.agents/skills/tower/tower.mjs title).`), args.task);
   // Herdr makes it; the lead is labelled once it shows.
   fx.fixture.spaces = [{ id: "sp9", name: "New task", named: true, machine: null, active: true, tabs: [{ id: "tb9", name: "lead", named: true }] }];
   const t9 = { address: "t9", state: "live", status: "working", turn: 1, cwd: args.folder, program: { agent: true, name: "Claude Code" }, labels: { "herdr.space": "sp9", "herdr.tab": "tb9" } };
@@ -399,15 +390,15 @@ const answered = (fx, id) => fx.files[`${OUTBOX}/${id}.json`] ?? null;
   const label = fx.hcCalls.find((x) => x[0] === "label" && x[1] === "t9");
   assert.ok(label.includes("task.by=raw") && label.includes("tower.space-name=New task") && label.includes("tower.tab-name=lead"), label.join(" "));
   t9.labels = Object.fromEntries([...Object.entries(t9.labels), ...label.slice(2).map((x) => [x.slice(0, x.indexOf("=")), x.slice(x.indexOf("=") + 1)])]);
-  // The words are the title until the namer answers: nothing is renamed meanwhile.
+  // The words stand for the title until the person names it: nothing is renamed meanwhile.
   fx.hcCalls = [];
   fx.log = [];
   v.render(cx);
   await tick(2500);
   assert.deepEqual(fx.hcCalls.filter((x) => x[0] === "label"), [], "no name from the words");
   assert.ok(!fx.log.some((x) => /rename/.test(x.what)));
-  // The namer's title: the space follows it at once.
-  t9.labels = { ...t9.labels, "task.title": "Garden planting calendar", "task.by": "llm" };
+  // The person's title (Rename): the space follows it at once.
+  t9.labels = { ...t9.labels, "task.title": "Garden planting calendar", "task.by": "you" };
   v.render(cx);
   await tick(2500);
   assert.deepEqual(fx.hcCalls.filter((x) => x[0] === "label").map((x) => x.slice(1).join(" ")), ["t9 tower.space-name=Garden planting calendar"]);
@@ -438,11 +429,11 @@ const took = (fx, t) => {
 };
 const newSpace = (fx) => fx.runs.filter((r) => r[0] === "space.new").at(-1)?.[1] ?? null;
 // tower-new --title: the space and the folder take the Eye's title at once, the lead is born with it
-// (task.by=eye), the namer is never asked, and the words reach the lead whole.
+// (task.by=eye), and the words reach the lead whole.
 {
   const fx = world();
   const { tick, batch } = await copy();
-  Object.assign(fx, { runs: [], made: [], hcCalls: [], namer: () => "Never asked" });
+  Object.assign(fx, { runs: [], made: [], hcCalls: [] });
   const words = "so, I wanted a task in which the session cache moves to redis, ok?";
   fx.files[`${INBOX}/req-t.json`] = JSON.stringify({ recipe: "personal-lead", words, title: "Cache to Redis", at: clock });
   await batch([`${INBOX}/req-t.json`]);
@@ -455,7 +446,6 @@ const newSpace = (fx) => fx.runs.filter((r) => r[0] === "space.new").at(-1)?.[1]
   await tick(1600);
   const label = fx.hcCalls.find((x) => x[0] === "label" && x[1] === "t9");
   assert.ok(["task.title=Cache to Redis", "task.by=eye", "tower.space-name=Cache to Redis"].every((x) => label.includes(x)), label.join(" "));
-  assert.equal(fx.namerAsked, undefined, "no namer call");
   took(fx, t);
   // --yours: the person's name (task.by=you).
   fx.hcCalls = [];
@@ -536,108 +526,6 @@ const newSpace = (fx) => fx.runs.filter((r) => r[0] === "space.new").at(-1)?.[1]
   assert.deepEqual(fx.real.map((r) => r[1]), [eye.folder]);
   assert.ok(eye.argv.join(" ").includes(` agy --settings ${JSON.stringify({ trustedWorkspaces: [`/real${eye.folder}`] })} -i`), eye.argv.join(" "));
 }
-// Without the skill, an agy lead's workers: its first message names the worker script written on its
-// machine ($TOWER_WORKER), which trusts the worker's folder for its session, not the bare argv.
-{
-  const config = JSON.stringify({ skill: null, recipes: [{ id: "personal-lead", label: "A lead here", area: "personal", lead: "agy", worker: "agy" }] });
-  const fx = world({ [`${TOWER}/config.json`]: config });
-  const { batch } = await copy();
-  Object.assign(fx, { runs: [], made: [], hcCalls: [], notes: [], scripts: [] });
-  fx.files[`${INBOX}/req-agy-noskill.json`] = JSON.stringify({ recipe: "personal-lead", words: "a made-up heron count", title: "Heron count", at: clock });
-  await batch([`${INBOX}/req-agy-noskill.json`]);
-  await settle();
-  const args = newSpace(fx);
-  const [[, path, script]] = fx.scripts;
-  assert.ok(args.task.split("\n").includes(`Start workers with: ${path} (on another machine: agy -i)`), args.task);
-  assert.ok(args.argv.includes(`TOWER_WORKER=${path}`), args.argv.join(" "));
-  assert.ok(script.endsWith(`exec agy --settings "{\\"trustedWorkspaces\\":[\\"$d\\"]}" -i "$@"\n`), script);
-}
-// Without a title, the start waits for the namer: no space before its answer, then the space and the
-// folder take its name (task.by=llm). tower-new's request is answered at once, before the wait (it
-// gives up after 25 s, and an Eye told "nothing was started" would start the task twice).
-{
-  const fx = world();
-  const { tick, batch } = await copy();
-  let answer = null;
-  Object.assign(fx, { runs: [], made: [], hcCalls: [], afterRuns: true, namer: () => new Promise((ok) => (answer = ok)) });
-  fx.files[`${INBOX}/req-n.json`] = JSON.stringify({ recipe: "personal-lead", words: "so i need the invoice export fixed, the date colum is wrong", at: clock });
-  await batch([`${INBOX}/req-n.json`]);
-  const early = JSON.parse(answered(fx, "req-n") ?? "null");
-  assert.deepEqual([early?.ok, early?.starting, typeof early?.task], [true, true, "string"], "answered before the namer's wait");
-  await tick(3000);
-  assert.deepEqual([newSpace(fx), fx.namerAsked?.length], [null, 1], "waiting on the namer");
-  assert.ok(fx.namerAsked[0].includes("so i need the invoice export fixed"), "asked with the words");
-  answer("Invoice export fix");
-  await settle();
-  const a = JSON.parse(answered(fx, "req-n"));
-  const args = newSpace(fx);
-  assert.deepEqual([args.name, args.folder], ["Invoice export fix", `/home/me/tasks/invoice-export-fix-${a.task}`]);
-  showLead(fx, "t7", "sp7", "tb7", args);
-  await tick(1600);
-  const label = fx.hcCalls.find((x) => x[0] === "label" && x[1] === "t7");
-  assert.ok(label.includes("task.title=Invoice export fix") && label.includes("task.by=llm"), label.join(" "));
-}
-// The namer too slow (8 s): the task starts in <taskRoot>/<id> as "New task"; its late answer still
-// names it, unless the lead named the task meanwhile (task.by=lead): the lead's title stays and its
-// space follows it.
-{
-  const fx = world();
-  const { v, cx, tick, batch } = await copy();
-  const late = [];
-  Object.assign(fx, { runs: [], made: [], hcCalls: [], afterRuns: true, namer: () => new Promise((ok) => late.push(ok)) });
-  for (const [id, words] of [["req-l1", "the parser needs a fuzz run, made-up one"], ["req-l2", "a made-up login redirect loop to fix"]]) {
-    fx.files[`${INBOX}/${id}.json`] = JSON.stringify({ recipe: "personal-lead", words, at: clock });
-  }
-  await batch([`${INBOX}/req-l1.json`, `${INBOX}/req-l2.json`]);
-  await tick(7000);
-  assert.equal(newSpace(fx), null, "still waiting at 7 s");
-  await tick(1500);
-  const starts = fx.runs.filter((r) => r[0] === "space.new").map((r) => r[1]);
-  const ids = ["req-l1", "req-l2"].map((id) => JSON.parse(answered(fx, id)).task);
-  assert.deepEqual(starts.map((x) => [x.name, x.folder]), [["New task", `/home/me/tasks/${ids[0]}`], ["New task 2", `/home/me/tasks/${ids[1]}`]], "the id alone; two starts told apart");
-  const t1 = showLead(fx, "t1", "sp1", "tb1", starts[0]);
-  const t2 = showLead(fx, "t2", "sp2", "tb2", starts[1]);
-  await tick(1600);
-  took(fx, t1);
-  took(fx, t2);
-  assert.deepEqual([t1.labels["task.by"], t2.labels["task.by"]], ["raw", "raw"]);
-  // t2's lead names its task with the rule's line before the namer answers.
-  t2.labels = { ...t2.labels, "task.title": "Fix login redirect", "task.by": "lead" };
-  fx.hcCalls = [];
-  late[0]("Parser fuzz review");
-  late[1]("Login redirect loop");
-  await settle();
-  const titled = fx.hcCalls.filter((x) => x[0] === "label" && x.some((kv) => kv.startsWith("task.title=")));
-  assert.deepEqual(titled, [["label", "t1", "task.title=Parser fuzz review", "task.by=llm"]], "the late name lands only where no one named the task");
-  took(fx, t1);
-  fx.hcCalls = [];
-  fx.log = [];
-  v.render(cx);
-  await tick(2500);
-  assert.deepEqual(fx.hcCalls.filter((x) => x[0] === "label").map((x) => x.slice(1).join(" ")).sort(),
-    ["t1 tower.space-name=Parser fuzz review", "t2 tower.space-name=Fix login redirect"], "both spaces follow their titles");
-  assert.deepEqual(fx.made.map((m) => m[1]), ids.map((id) => `~/tasks/${id}`), "no folder moved or made again");
-}
-// A late namer reads the lead's labels again right before writing: a name its lead gave a moment ago
-// (not in terminals() yet) stays.
-{
-  const fx = world();
-  const { tick, batch } = await copy();
-  let answer = null;
-  Object.assign(fx, { runs: [], made: [], hcCalls: [], afterRuns: true, namer: () => new Promise((ok) => (answer = ok)) });
-  fx.files[`${INBOX}/req-r.json`] = JSON.stringify({ recipe: "personal-lead", words: "made-up words about a cache", at: clock });
-  await batch([`${INBOX}/req-r.json`]);
-  await tick(8500);
-  const t = showLead(fx, "t3", "sp3", "tb3", newSpace(fx));
-  await tick(1600);
-  took(fx, t);
-  assert.equal(t.labels["task.by"], "raw");
-  fx.getLabels = { t3: { "task.title": "Cache to Redis", "task.by": "lead" } };
-  fx.hcCalls = [];
-  answer("Cache notes");
-  await settle();
-  assert.deepEqual(fx.hcCalls.filter((x) => x[0] === "label"), [], "the lead's name stays");
-}
 // Herdr closing while a lead is still starting: the lead found then gets the same one label call,
 // with the names its space was born with, so they stay ours.
 {
@@ -651,34 +539,6 @@ const newSpace = (fx) => fx.runs.filter((r) => r[0] === "space.new").at(-1)?.[1]
   await v.close();
   const label = fx.hcCalls.find((x) => x[0] === "label" && x[1] === "t4");
   assert.ok(["task.title=Cache to Redis", "task.by=eye", "tower.space-name=Cache to Redis", "tower.tab-name=lead"].every((x) => label?.includes(x)), label?.join(" "));
-}
-// The person's title wins: a title from him (Rename, the Eye's --yours, adopt) that an agent writes
-// over is put back, with who gave it; a machine's title stays free to change.
-{
-  const fx = world();
-  const mk = (address, id, by, title, sp) => ({ address, state: "live", status: "idle", turn: 1, program: { agent: true, name: "Claude Code" },
-    labels: { "task.id": id, "task.role": "lead", "task.title": title, "task.by": by, "herdr.space": sp, "herdr.tab": `tb-${sp}`, "tower.space-name": title, "tower.tab-name": "lead" } });
-  const mine = mk("t1", "m1", "you", "Bird song guide", "sp1");
-  const theirs = mk("t2", "m2", "eye", "Parser fuzz review", "sp2");
-  fx.fixture.terms = [mine, theirs];
-  fx.fixture.spaces = [["sp1", "Bird song guide"], ["sp2", "Parser fuzz review"]].map(([id, name]) => ({ id, name, named: true, machine: null, active: id === "sp1", tabs: [{ id: `tb-${id}`, name: "lead", named: true }] }));
-  const { v, cx, tick } = await copy();
-  await tick(2500);
-  assert.deepEqual(fx.shared["agent-tower.own-titles"], { m1: { title: "Bird song guide", by: "you", address: "t1" } });
-  mine.labels = { ...mine.labels, "task.title": "Bird song list", "task.by": "lead" };
-  theirs.labels = { ...theirs.labels, "task.title": "Parser fuzz fixes", "task.by": "lead" };
-  fx.hcCalls = [];
-  v.render(cx);
-  await tick(2500);
-  const calls = fx.hcCalls.filter((x) => x[0] === "label").map((x) => x.slice(1).join(" "));
-  assert.ok(calls.includes("t1 task.title=Bird song guide task.by=you"), calls.join("\n"));
-  assert.ok(!calls.some((c) => c.startsWith("t2 task.title")), "a machine's title is not guarded");
-  assert.ok(!calls.some((c) => c.startsWith("t1 tower.space-name")), "its space never takes the overwritten title");
-  // A Rename from the list is remembered at once, before the labels show it.
-  v.renaming = v.items.find((i) => i.taskId === "m2").key;
-  v.renameInput.set_value("Fuzz corpus review");
-  v.saveRename(cx);
-  assert.deepEqual(fx.shared["agent-tower.own-titles"].m2, { title: "Fuzz corpus review", by: "you", address: "t2" });
 }
 // A new lead inside a task whose lead has ended (its pane a shell now): a new "lead" tab in the
 // task's own space, in its folder, with its task.id and title; the old lead becomes a shell; one row.

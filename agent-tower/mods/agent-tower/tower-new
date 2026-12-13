@@ -7,7 +7,7 @@
 # Tower refuses a recipe of another area.
 # --task <id>: a new agent inside that task instead of a new task, in a new tab of its space and
 # folder; --as lead (the default: the old lead steps down) or worker.
-# --title: the new task's name (its space and folder take it; the namer is not asked); --yours: the
+# --title: the new task's name (its space and folder take it; without one its lead names it); --yours: the
 # person gave that name (task.by=you, which no agent may write over), else it is the Eye's (task.by=eye).
 # --project: a new task in that project (tower-project ls): the project gives the machine and folder,
 # the recipe (of the project's area) the agents and rules.

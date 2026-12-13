@@ -346,7 +346,7 @@ come from the app's program table.
 
 - **A row is a task**, on whatever machines it runs. A terminal belongs to the topmost
   `task.id` up its chain of parents (so a lead another task's lead started, with its own
-  id, and its workers are part of the starter's task: one row; the contract now starts a
+  id, and its workers are part of the starter's task: one row; the skill now starts a
   sub-lead with the same `task.id` and `task.role=worker`); with none, to the topmost agent
   in its chain of live parents; a shell nobody started belongs to nothing. A task is every
   terminal carrying that id or one folded into it (ended ones too, for 24 hours) plus the
@@ -468,18 +468,16 @@ come from the app's program table.
 - **Start**: Enter in the composer. When the recipe names a machine, the mod first asks
   `hc machine ls`; if that machine does not answer it toasts "The task didn't start ·
   work-vps does not answer; nothing was started.", starts nothing and keeps your words.
-  Then it names the task: a start with a title (`tower-new --title`) has its name; any other
-  asks the namer (below) and waits up to 8 s for it (it answers in about 3 s; meanwhile the
-  composer stays open, dimmed, with your words). Then it makes a 5-character id, opens a new space for
+  A start with a title (`tower-new --title`) has its name; any other has none until its lead
+  names it (`tower.mjs title`, `task.by=lead`) or you rename it. Then it makes a 5-character id, opens a new space for
   the lead with `space.new {name, tab, folder, machine, argv, task}` (name the title, else
-  "New task" when the namer was late; "<name> 2" and on while a start with that name is
+  "New task"; "<name> 2" and on while a start with that name is
   pending; tab "lead"; machine from the
   recipe; folder the recipe's `folder`, else `<taskRoot>/<slug>-<task id>` made on the lead's
   machine (`model.taskFolder`: the area's `taskRoot`, else the settings', else `~/tasks`; the
-  slug from the title, never the words typed: its first four words without small words (a,
+  slug from the title, else from the words typed: their first four words without small words (a,
   an, the, and, of, for, in, on, with; "to" stays: "Cache to Redis" is `cache-to-redis`),
-  three when four pass 32 characters, lowercase, joined by hyphens, punctuation dropped; with
-  no title, `<taskRoot>/<task id>`; `sh -c 'mkdir -p … && cd … && pwd'` there, so `~` is that
+  three when four pass 32 characters, lowercase, joined by hyphens, punctuation dropped; `sh -c 'mkdir -p … && cd … && pwd'` there, so `~` is that
   machine's home). The folder is made once and never moved or renamed: a later title leaves it. If the folder can't be made the start is refused, "its folder could not be
   made in <dir>"; a task never gets the shown space's folder. argv the lead agent's run through
   `env TOWER_TASK=<id> TOWER_WORKER=<workers' agent command>`, so the message you read holds
@@ -489,61 +487,30 @@ come from the app's program table.
   elsewhere), and if it can't be written `TOWER_WORKER` is the argv, shell-quoted. The start
   closes the composer, then watches for the space with that name on that machine, finds
   its terminal and labels it in one `hc label` call (`task.id`, `task.role=lead`,
-  `task.title=<the title>` with `task.by=eye` (`--title`), `you` (`--title --yours`) or `llm`
-  (the namer in time), else `task.title=<your words>`, `task.by=raw`, `task.recipe`, `task.area=<the recipe's
+  `task.title=<the title>` with `task.by=eye` (`--title`) or `you` (`--title --yours`), else
+  `task.title=<your words>`, `task.by=raw`, `task.recipe`, `task.area=<the recipe's
   area>` so it stays in the area it was started from, `task.lead=<agent id>`; the title is
   cut to 80 characters). It is given up on, with a toast, if no terminal is found in 60
   seconds, or at once when its machine stops answering. Escape closes the composer.
 - **Agents per role.** Wherever an agent is started there is a choice; the default is
   Claude Code with Fable for leads and the Eye, Claude Code with Opus for workers. Roles: lead,
-  worker, namer, and eye.
+  worker and eye (an older file's `roles.namer` is ignored).
   - **Lead**: the agent picked in the composer for that recipe, else the recipe's old
     `argv` (it wins when present), else the recipe's `lead`, else `roles.lead`, else the
     first agent. It starts with the agent's `argv`, and the lead's label call also writes
     `task.lead=<agent id>` (`recipe:<id>` for an old argv), so the panel can say what runs.
-  - **Workers**: the recipe's `worker`, else `roles.worker`; named in the first message.
-  - **Namer**: `roles.namer`, a plain argv; the prompt goes right after `-p` when there is
-    one (Claude's `--tools` takes every word after it as a tool name), else at the end.
-- **First message to the lead**, two forms, both starting with the recipe's rules, one per
-  line:
-  - with the skill (`skill`, default "tower"): one plain line, `Lead task {id} with the {skill}
-    skill (questions to me go through task.ask): <your words>`; the skill reads the task id and the workers' command from
-    `$TOWER_TASK` and `$TOWER_WORKER`;
-  - without (`"skill": null`): the contract from the settings with `{id}` filled in, then
-    `Start workers with: <the worker argv, shell-quoted>`; for a worker agent that needs its
-    folder trusted (agy), `Start workers with: <$TOWER_WORKER's script path, shell-quoted> (on
-    another machine: <the worker argv, shell-quoted>)`, since the script (the same one the skill
-    uses, which trusts the worker's folder for its session) exists only on the lead's machine; the argv
-    alone when the script could not be written and "Task: <your words>". The skill itself is written elsewhere. In the contract,
-    `{worker-skill}` (the end of a brief) becomes "; use the <skill> skill if you have it"
-    with the configured skill's name, and nothing when no skill is configured.
-  - The skill form is used only where the skill is: before a start the mod runs
-    `sh -c 'test -f "$HOME/.agents/skills/$1/SKILL.md"' sh <skill>` on the lead's machine
-    (`exec` with `on`; the name is an argument, never part of the script; a name that is
-    not a plain skill name counts as missing), once per machine, kept for the session (a
-    check that could not run is asked again). Missing: the full contract.
-  - The full contract (`DEFAULTS.contract`) says what the tower skill's Lead part says, in
-    its order, in plain lines: plan and delegate; `task.ask` before waiting on you and
-    cleared next turn, asked only when a decision needs you; the task's terminals (`hc ls
-    --json --label task.id=<id> | jq -r '.terminals[].address'`, `--all` for ended ones) and
-    one terminal's labels (`hc get <address> | jq .labels`); name the task before the first
-    worker, again only when its mission changes, with the one line above, and never rename or
-    move its folder; start workers with the agent
-    command named below, brief on the run line, `--cwd <dir>` (the task's own folder), a
-    `<role>` that says what the worker works on (not a step or a counter), a
-    remote worker by `<machine>/<id>-<role>`; reuse an idle worker when its context fits, a
-    fresh one for a cold look; a sub-lead starts with the same `task.id` and
-    `task.role=worker`; what a brief gives and how it ends (report to the parent with the
-    result path, or to the task's lead once the parent has ended, runs no agent, is a shell or
-    carries `task.was=lead`; never to an empty address); after starting workers `hc read` each once (a folder-trust or sign-in
-    prompt stalls a new worker without telling you), routine prompts with `hc keys`,
-    permissions, sign-ins, deleting or sending to the person; `hc wait --children any
-    --timeout 100`, never poll, what to do on a report or a stop, and `hc file read --on
-    <machine>` for a remote worker's file; the last message opens with one or two plain
-    sentences; a chain link at milestones; done is said, ending the workers left to you; a new
-    lead's handover, workers it did not start, and what an earlier lead does once replaced (New
-    lead, below).
-    The test checks the order against the installed skill.
+  - **Workers**: the recipe's `worker`, else `roles.worker`: the script `$TOWER_WORKER` runs it,
+    and the skill's `spawn` starts workers with it (on another machine, its text through `sh -c`).
+- **First message to the lead** (`model.firstMessage`): the recipe's rules, one per line, then
+  the facts of this start and nothing else: `You lead task <id> with the tower skill.`, a new
+  lead's line (New lead, below), for a start without a title `The task has no name yet: name it
+  once you understand it (node ~/.agents/skills/tower/tower.mjs title).`, `Your folder: <folder>.`
+  (in a project the project's lines instead), and `Task: <your words>`. The rules are only in the tower skill (agent-system
+  `skills/tower/SKILL.md`), installed on every machine by the dotfiles, with its commands
+  (`tower.mjs`: ask, title, spawn, wait, report, handover, tasks); the skill reads the task id and the
+  workers' command from `$TOWER_TASK` and `$TOWER_WORKER`. An older settings file's `skill` and
+  `contract` keys are ignored. `model.test` checks only what both still share: the report
+  command the mod names (`model.REPORT`) and the skill's commands.
 - **The Eye**, one per area. An area's Eye is the newest live terminal labelled
   `tower.eye=1` and `tower.area=<area id>` (`model.findEye(terms, area)`); an older Eye with
   `tower.eye=1` and no `tower.area` (from before Eyes were per area) stands in for every area
@@ -557,21 +524,9 @@ come from the app's program table.
   `env TOWER_NEW=<mod folder>/tower-new TOWER_PROJECT=<mod folder>/tower-project TOWER_CONFIG=<the settings file the mod really read>
   TOWER_AREA=<area id>` (and `AGENT_TOWER_DIR` in a sandbox); then its terminal is labelled
   `tower.eye=1 tower.area=<area id>` in one call, found the way a new lead is. Its first
-  message (`model.eyeMessage(config, area)`): the global `eye.rules`, then the area's, then
-  with the skill (only when the skill on this computer has an "## Eye" part, by
-  `grep -qx '## Eye'`) one plain line, "You are the Eye of the Work area: follow the tower
-  skill's Eye part." (the skill has it answer first with where its area stands, in the
-  list's words); without it the full text (its area's tasks from `hc ls --json` by
-  `task.area`, else the area's machines, else the default area; starts leads with
-  `"$TOWER_NEW" --title "<Name>"`, naming each task in your style (naming a task it starts is
-  not renaming; your own name with `--yours`), choosing one of its area's recipes from
-  "$TOWER_CONFIG"; asked to rename a task, `hc label <lead> "task.title=<Name>" task.by=you`; a task's terminals and
-  labels by the same `hc ls`/`hc get` lines as a lead's; a task whose lead has ended, or that
-  you want a fresh lead for, gets `"$TOWER_NEW" --task <id> <recipe id> "<their words>"`,
-  never a new task; passes messages to
-  its area's leads with `hc send`; work for another area goes back to you; answers from
-  labels, never memory; never does task work or ends anything unasked; asks when unclear;
-  starts its last message with one or two plain sentences). End kills and `hc rm`s that
+  message (`model.eyeMessage(config, area)`): the global `eye.rules`, then the area's, then one
+  plain line, "You are the Eye of the Work area: follow the tower skill's Eye part." (the skill
+  has it answer first with where its area stands, from its `tasks` command). End kills and `hc rm`s that
   Eye's terminal only; there is no Restart (End, then start it again). The mod never sends
   an Eye anything but what you typed.
   - **In the whole window** (the list hidden), the bar shows the shown area's eye icon after
@@ -696,8 +651,8 @@ come from the app's program table.
   naming a recipe of another area is refused ("the recipe X is in Personal; this is Work's
   Eye"). A request without `area` (by hand, or from an older Eye) is not area-checked. Then it goes
   through the composer's own start (`startTask`: refusals, machine check, pending row,
-  label, naming). The answer is `{ok: true, task, starting: true}` as soon as the start goes
-  ahead (the request is checked and its machine answers), before the namer's wait, the folder
+  label). The answer is `{ok: true, task, starting: true}` as soon as the start goes
+  ahead (the request is checked and its machine answers), before the folder
   and the space, or `{ok: false, why}`. From then on the only refusal left is a folder that can't
   be made, said in a toast. Answering at the space instead could pass `tower-new`'s 25 s on a cold
   machine; it would then say "nothing was started" while the task starts, and an Eye trying
@@ -707,10 +662,9 @@ come from the app's program table.
   lead; refused with "there is no task "x"", "task x is in Personal; this is Work's Eye" or
   ""boss" is not lead or worker"; answered `{ok: true, task, as, starting: true}` once the tab
   is asked for.
-  Two more request shapes go the same way (same lease, size, age and id checks), each
-  answered with `{ok, why?, text}` that the script prints: `{names: {apply, named, space}}`
-  from `tower-names` (Names, below) and `{eye: {do, area, by}}` from `tower-eye` (`by` is
-  the sender's `TOWER_AREA`). `tower-adopt [--apply] [--space <id or name> [--title <words>]
+  One more request shape goes the same way (same lease, size, age and id checks), answered
+  with `{ok, why?, text}` that the script prints: `{eye: {do, area, by}}` from `tower-eye`
+  (`by` is the sender's `TOWER_AREA`). `tower-adopt [--apply] [--space <id or name> [--title <words>]
   [--lead <address>] [--area <id>]]` sends `{adopt: {apply, space?, area?, title?, lead?},
   at}`: it makes spaces made before Tower into tasks by labels only (one space, one task,
   named after the space, in its machine's area). Without `--apply` it is a dry run printing
@@ -722,61 +676,22 @@ come from the app's program table.
   toast "Recipe <label>: unknown agent"; a recipe with an old `argv` (which wins over its `lead`
   and `roles.lead`) gets "Recipe <label>: argv overrides lead". Each shows once a day, from the
   docked list (`agent-tower.warned`); the reasons are in the README's Settings.
-- **Name**: a start without a title asks the namer before anything is made, in the person's
-  style (`model.namePrompt`): one to four words, the object first and the kind of work last
-  ("Parser fuzz review", "Invoice export fix", "Cache to Redis", "Bird song guide"), a verb
-  only when it is the work ("Fix login redirect"), no filler, pronouns, articles or words for
-  the process, a misheard word not copied when the right one is plain. No digits except inside
-  a product or protocol name (S3, IPv6, H264): amounts, prices, sizes, counts, dates, years,
-  times, versions, ids and issue numbers are left out with the words that lead to them, shown
-  by four examples ("buy a kettle under 80 €" → "Kettle pick", "fix bug #317 in the signup
-  form" → "Signup form fix", "move the wiki from v2 to v3" → "Wiki upgrade", "label the 500
-  scans from 2019" → "Scan labelling"), and said again after your words: "The name, without
-  numbers:" (by default `claude -p --model haiku --no-session-persistence --tools ""` with
-  your words as data, 60 s limit). An answer is one non-empty line. Then, whatever the model
-  said (`model.acceptName`): a token that is only a number, an amount, a time or a date
-  (digits with currency signs, separators, %, units stuck to them, `#482`, `v22.4`,
-  `ABC-1234`) goes, with the words it leaves dangling before it ("under", "for", "about",
-  "to", "from", "at", "in", "issue", "PR" and the like) and a unit standing after it ("300
-  euros", "16 GB"); a word left dangling at the end goes too ("Tax summary with 1099s" → "Tax
-  summary"), and a name that lost its first word starts with a capital. A token that starts
-  with a letter (S3, IPv6, H264, Q3), or is no amount (3D, 2FA), stays. Nothing left, or only
-  filler words, is no name; otherwise it must be at most 40 characters. In the 8 s
-  wait it names the space and the folder; later, it reads the lead's labels again with
-  `hc get` right before writing (the list may not show a label written a moment ago) and
-  writes `task.title` and `task.by=llm` in one call only if `task.by` is still `raw` (nobody,
-  neither you nor its lead, named it meanwhile); the space follows through Names. If it fails, your words stay.
-- **The lead names its task** (the skill's Lead part and the contract): once it understands
-  it, before its first worker, and again only when its mission changes, with one line that
-  writes `task.title=<Name>` and `task.by=lead` on its own terminal only while `task.by` is
-  `raw`, `llm`, `eye` or `lead`: `hc get $HC_TERMINAL_ID | jq -e '.labels["task.by"] // "" |
-  test("^(raw|llm|eye|lead)$")' >/dev/null && hc label $HC_TERMINAL_ID "task.title=<Name>"
-  task.by=lead`. It never renames or moves the task's folder. The space follows through Names.
-- **Your titles win** (`model.personTitles`): a title whose `task.by` is `you`, `adopt` or
-  `space` is remembered per task in `agent-tower.own-titles`, with its lead's address (Herdr
-  keeps it across restarts; a Rename is remembered at once). When a live lead's labels then show another title with
-  `task.by` `raw`, `llm`, `eye` or `lead` (an agent wrote over it), the docked copy that holds
-  the inbox lease writes the remembered title and its `task.by` back, on its 2 s naming tick,
-  at most once a minute per title. A write made while no copy runs is put back when one runs
-  again, if the person's title was seen before; one set and overwritten while none ran is not
-  known. An agent that writes `task.title` alone, leaving `task.by=you`, can't be told from
-  you and is kept. An entry is forgotten once its lead is gone from a machine that answers and
-  shows terminals (`model.forgettable`), so a machine not loaded yet after Herdr starts keeps its
-  titles; an entry from before the address was kept goes when its task is gone with every machine
-  answering.
+- **Naming**: a task is named once, at its start, by the Eye (`tower-new --title`, in the
+  person's style, which the skill's Eye part gives; `--yours` for the person's own name); after
+  that only the person renames it (Rename). Its lead never names it. A start without a title (the
+  composer) keeps your words as its title (`task.by=raw`) and its space "New task" until you
+  rename it. An older lead that still retitles its task with the old skill's line is not put
+  back.
 - **Rename** (item menu) turns the row's title into an input in place, title selected.
   Enter saves (cut to 80 characters), Escape leaves it. On a task it writes `task.title`
   and `task.by=you`; on an unlabelled agent it writes `task.id=<new id>`,
   `task.role=lead`, `task.title`, `task.by=you` in one call, which makes it a task. The
-  space follows through Names, unless someone typed its name. The model never touches a
-  task whose `task.by` is `you`.
+  space follows through Names, unless someone typed its name.
 - **Names** (`model.wantedNames`), in Herdr's own screens (its spaces, tabs and Agents list):
-  - At birth a task's space has its title (or "New task" when the namer was late) and its tab
-    "lead", both recorded as ours in the lead's one label call. While the title is still the
-    raw words (`task.by=raw`) nothing is renamed; the space takes the namer's late title when
-    it answers, and stays "New task" until a Rename (or its lead names the task) if the namer fails.
-  - A space holding one task alone takes the task's title, and follows it (the namer's name,
-    a Rename, its lead's own name). A space with several tasks, or none, keeps its name; an Eye's
+  - At birth a task's space has its title (or "New task" without one) and its tab "lead", both
+    recorded as ours in the lead's one label call. While the title is still the raw words
+    (`task.by=raw`) nothing is renamed; the space takes the title you give it.
+  - A space holding one task alone takes the task's title, and follows it (a Rename). A space with several tasks, or none, keeps its name; an Eye's
     space keeps "Eye · <area label>".
   - Tabs, by the first terminal in them (Eye, then lead, worker, shell): "Eye"; "lead"; a
     worker's hc name without its task id (`<id>-<role>` shows `<role>`; the hc name keeps the
@@ -796,12 +711,8 @@ come from the app's program table.
     closes gets the same call.
   - **When:** every 2 s in the docked copy that holds the inbox lease (one per computer). A
     machine whose layout isn't ready waits; each name is tried at most once a minute. This
-    covers the start, Open as a tab, adopt, New space, Rename, the namer and a tab opened by
-    hand; the namer, Rename and Keep rename nothing themselves.
-  - **`tower-names [--apply] [--named] [--space <id or name>]`** (beside `tower-new`): a dry
-    run prints each space, then its tabs, old → new, and a typed name as "kept: <name> | with
-    --named: <title>", counted on the last line. `--apply` sets them; `--named` also
-    replaces typed names. Exit 0 done, 1 not, 2 wrong usage.
+    covers the start, Open as a tab, adopt, New space, Rename and a tab opened by hand; Rename
+    and Keep rename nothing themselves.
 - **New lead** (item menu, the composer's "in <title>", or `tower-new --task <id> [--as
   lead|worker]`) starts an agent inside a task (`joinTask`): a new tab in the task's space on
   its lead's machine (named "lead" for a lead), or, if that space has gone, a new space named
@@ -823,56 +734,43 @@ come from the app's program table.
   `task.role=shell` (no row: it keeps its tab) once its program has ended, in the same call `task.ask=` (what
   waits on the person goes in the handover; the new lead sets it again) and `task.was=lead` (its
   workers then report to the task's lead of the moment); an ended terminal keeps its labels.
-  - A new lead's first message, with the skill, two lines. The first says how the earlier lead
-    stands (its address on its own machine, where the new lead starts):
-    `You are the new lead of task <id>, "<title>", taking over from its earlier lead <its address>, which still runs: get its handover first.`
+  - A new lead's first message (`model.joinMessage`): `You lead task <id> with the tower skill.`,
+    then how the earlier lead stands (its address on its own machine, where the new lead starts):
+    `You are the new lead of task <id>, "<title>", taking over from its earlier lead <its address>, which still runs: ask it for the handover first: node ~/.agents/skills/tower/tower.mjs handover <its address>`
     while it runs an agent (in `error` too: `hc send` reaches it); `…<its address>, which is
     blocked on the person: send it nothing now.` when that agent is blocked (`hc send` refuses it,
     and `--force` would answer its prompt); `…taking over from its earlier lead, which has ended.`
     otherwise. When the earlier lead had a `task.ask` (the mod clears it), one more line carries it
     as data: `The earlier lead's question to the person, unanswered: "<its text, JSON-quoted>"`.
-    Then `Lead task <id> with the tower skill (questions to me go through task.ask): <words>`.
-    Without the skill: the recipe's rules, that same "You are the new lead…" line, then the
-    full contract (with the handover lines below) and "Task: <words>".
-  - The handover is the agents' (skill, Lead part; the contract says the same); the mod waits for
-    none of it.
-    - A running earlier lead gets one message that carries the whole request, so an earlier lead
-      without the newest skill can follow it: save a chain link (where the task stands, what waits
-      on the person, which workers run and what each was asked), answer with its name, stop leading
-      (clear `task.ask`, start no workers, send nothing to the person on its own), stay to answer,
-      and pass on to the task's lead all that reaches it about the task (workers' reports, hc's
-      notes on them, a chain name from the lead before it, the person's words). The new lead waits
-      with `hc wait <its address> --timeout 100` at most twice and loads that chain and any chain
-      name passed on later.
-    - An ended, blocked or silent earlier lead: the new lead goes on from the task's terminals and
-      the newest chain in the task's folder and says so in its first report. A blocked one's prompt
-      is never answered by the new lead (no `hc keys`, no `--force`): the person is the trigger. The
-      new lead sets `task.ask` asking them to end it or answer its prompt and say so, and on the
-      turn that follows sends it the handover message if it still runs.
-    - On every path the new lead sets `task.ask` again for what still waits on the person: the
-      question its first message quotes, or one in the chain.
-    - Workers it did not start are not its children: it finds them by `task.id` and
-      `task.role=worker`, waits on them by address, and after every wait looks at each with `hc get`. The earlier lead (`task.was=lead`) is never briefed or
-      reused; it answers questions only.
-    - A second New lead during a handover: the middle lead hands over what it has, and passes the
-      first one's chain name on when it comes; the newest lead loads both.
-  - Whom a worker reports to (skill, Worker part; the contract's brief line says the same): its
-    parent, unless the parent has ended, runs no agent (`status` null), is a shell or carries
-    `task.was=lead`; then the task's lead running an agent, found by label (`hc ls --json --label
-    task.id=<id> --label task.role=lead | jq -r '[.terminals[] | select(.status != null)][0].address
-    // empty'`); if none, a parent `hc get` could not read. A server worker whose parent is on the
-    Mac can read neither that parent nor the Mac's leads (`hc ls` on a server does not list the
-    Mac's terminals), so it always sends to that earlier lead: an agent passes it on, but one whose
-    agent had quit, before New lead was pressed or after, is a shell, and the report is typed into
-    it. The new lead then finds that worker's result by looking at the workers it did not start
-    (`hc get` after every wait, `hc read`). Otherwise never a shell, an ended terminal, an empty or `null` address: with no one, the worker
-    sends nothing, keeps its result file and says so. A sub-lead's workers still report to it.
-    `report.test.mjs` runs the skill's lines under dash, bash and zsh against a fake hc.
-  - A worker added from the list gets four lines:
-    `You are a worker on task <id>, "<title>"; use the tower skill if you have it.`;
-    `Do exactly the task below. Start no other agents unless it says so; if it does, start them with --label task.id=<id> --label task.role=worker, and they report to you.`;
-    `Put long answers in a result file. When done or blocked, report to the task's lead of the moment (hc ls --json --label task.id=<id> --label task.role=lead | jq -r '[.terminals[] | select(.status != null)][0].address // empty'): hc send it one plain sentence and the result path, then finish your turn; when that prints nothing, send nothing: keep the result file and say so in your last message.`;
-    `Task: <words>`. It has no parent, and the lead may change, so it looks the lead up when it reports.
+    Then its folder (or the project's lines) and `Task: <words>`.
+  - The handover is the agents' (the tower skill); the mod waits for none of it. The new lead's
+    `tower handover <its address>` (without one: the newest live `task.was=lead` of the task) sends
+    the earlier lead one message, so an earlier lead without the newest skill can follow it too:
+    save a chain link (where the task stands, what waits on the person, which workers run and what
+    each was asked), send the new lead one message with the chain's name and its open question,
+    clear `task.ask` and stop leading for good, keeping one duty: pass every worker's report that
+    still reaches it on to the new lead's address, which the message names (a server worker of a
+    Mac lead can't see the new lead and still reports to its parent); anyone else who writes is told
+    the new lead leads. The command then waits up to 100 s (`--timeout`) for the answer, which
+    reaches the new lead as a message, and says when none came. A blocked earlier lead gets nothing
+    (the command says to ask the person); an ended, blocked or silent one: the new lead goes on from
+    the task's terminals (`tower tasks <task id>` lists them, ended ones too) and the chain named
+    after the task's id (else the newest in its folder; in a project
+    the project's chain and its papers) and says so in its first report. It asks the person again
+    what still waits on them. Its `tower wait` covers every worker of the task, also those the
+    earlier lead started. An earlier lead with the older skill, asked in these words, does the same
+    and may stay to answer questions; the newest lead is the one workers report to either way.
+  - Whom a worker reports to (the skill's `tower report`): its parent, unless the parent has
+    ended, runs no agent (`status` null), is a shell or carries `task.was=lead`; then the task's
+    lead running an agent, found by label; if none, a parent `hc get` could not read; with no one,
+    nothing is sent and it says so (the worker keeps its result file). A server worker whose parent
+    is on the Mac can read neither that parent nor the Mac's leads (`hc ls` on a server does not
+    list the Mac's terminals), so it sends to that parent, as before; the command says which. Its
+    cases run against a fake hc in agent-system's `test/tower.test.mjs`.
+  - A worker added from the list gets three lines:
+    `You are a worker on task <id>, "<title>", with the tower skill.`;
+    `When done or blocked, report with: node ~/.agents/skills/tower/tower.mjs report "<one plain sentence> <result file path>", then finish your turn.`;
+    `Task: <words>`. It has no parent, and the lead may change, so the command looks the lead up.
 - **Restart lead** (item menu): the lead's agent again in its own terminal, on the conversation the
   lead was started with, and only when nothing says it left it. Offered (`model.restartable`) for one task whose lead still carries `task.role=lead` (a
   replaced one is a shell or a worker), reads "lead ended" (`noAgent`), has its own shell in front
@@ -909,7 +807,7 @@ come from the app's program table.
        confirms; it never picks;
     3. no other transcript of the program there, a worker's apart, was written after the
        candidate's last write. A worker's: its first message ends "You are a worker on task <id>;
-       use the <skill> skill if you have it." (or "…task <id>.") or starts `You are a worker on task
+       use the tower skill." (the skill's spawn; older: "…if you have it.", or "…task <id>.") or starts `You are a worker on task
        <id>, "` (the list's);
     4. without an exit line (a crash, a cleared screen): the candidate was written within 120 s
        before the quit, as an agent that died at work leaves it; one that had gone quiet earlier
@@ -995,7 +893,7 @@ come from the app's program table.
 - `mods/agent-tower/`: `main.js`, `model.js`, the views `board.js`, `timeline.js`,
   `radar.js`, `watchlist.js`, and `adopt.js`, `marks.js` (shared marks), `perf.js`,
   `mod.json` with `place: "none"` and the window overlay, `NOTICE`, `eye.svg`, the
-  `view-*.svg` icons, and the scripts `tower-new`, `tower-adopt`, `tower-names`, `tower-eye`.
+  `view-*.svg` icons, and the scripts `tower-new`, `tower-project`, `tower-adopt`, `tower-eye`.
 - Layouts `layouts/tower*.json`: `tower` (Herdr's `main` layout with the `sidebar-lists`
   column holding a single block `{ "id": "tower", "content": { "mod": "agent-tower" } }`),
   `tower-solo`, `tower-wide`, `tower-stack` (see the panel), `tower-work`, `tower-personal`,
@@ -1015,13 +913,13 @@ come from the app's program table.
   agent-less space once under Spaces, Close reaching only its own item, Done ageing and
   seen-on-click, Earlier, the quiet item first, merging alike rows, the repeat notes and
   the home machine, the selection value, titles kept by task id, the 80-character cap, the
-  no-agent rule, which machines are silent, hc errors in words, the contract's points, and
+  no-agent rule, which machines are silent, hc errors in words, and
   left-over agents (a real case: a gone parent, `where` naming a space, eight of them; one
   without `where`; a parent on a machine not seen here), the pinned selection, the home
   machine from settings only, `fitRow`'s order, the other area's count, and the
   finished-elsewhere news (since the last visit, apart from the red count, cleared by
   switching in, ten finishes as one signal), settings parsing with old files, which agent a
-  start uses, both first-message forms and the namer's argument order, finding the Eye,
+  start uses, the first message, finding the Eye,
   its second line, the composer's two modes, both forms of the Eye's first message, the
   inbox lease and the request check with its refusal texts.
 - Live data: `terminals()` (labels, status word, report kind and msg, turn, status_ms,
@@ -1047,9 +945,6 @@ come from the app's program table.
   and `exec("hc", ["send", "--", address, line], { timeout: 6000 })` (Restart lead), `hc(["machine", "ls", "--json"])`, and for Connect `hc(["machine", "rm", …])` and
   `hc(["machine", "add", …])`; `cx.write_to_clipboard` for Copy. Remote terminals are
   addressed `machine/tN`.
-- `exec("sh", ["-c", '"$@" </dev/null', "sh", namer[0], ...namerArgs(namer, prompt)], {
-  timeout: 60000 })` on this computer for the name: stdin is closed so `claude -p` does not
-  wait for it; the arguments are still a list, never a built shell line.
 - Text inputs: `InputState` + `Input` from `gpui-base`, four of them made in `init`: search,
   the composer, the Eye's composer and rename.
 - The tower dir is `~/.config/agent-tower` for the Herdr app itself; a Herdr with its own
@@ -1064,10 +959,10 @@ come from the app's program table.
               eye?: { agent?: id, folder?: path, rules?: [text] } | false, taskRoot?: path,
               layout?: name, views?: [view id], buttons?: [recipe id] }],
      agents: [{ id, label, argv: [..] }],
-     roles: { eye?: id, lead?: id, worker?: id, namer?: [argv] },
+     roles: { eye?: id, lead?: id, worker?: id },
      recipes: [{ id, label, area, machine?: name, folder?: path, rules?: [text],
                  lead?: id, worker?: id, argv?: [..] (old files) }],
-     skill: name | null, contract: text with {id}, taskRoot?: path (default "~/tasks"),
+     taskRoot?: path (default "~/tasks"),
      projects?: [{ id, label, area, machine?: name, folder: path }],
      doneSignal?: "dot" | "pulse" | "line" | "off",
      eye?: { folder?: path | null, rules?: [text] }, perf?: boolean }`.
@@ -1082,8 +977,8 @@ come from the app's program table.
   (`codex --no-daemon`), Antigravity (`agy -i`: agy reads its first message only after `-i`;
   it starts with `--settings '{"trustedWorkspaces":["<its folder's real path on its machine>"]}'`,
   trusted for that session with nothing written, from `main.js trustArgv` and the worker script;
-  an argv with its own `--settings` is left as written); lead and eye Claude · Fable, worker Claude · Opus, namer haiku; one recipe per area, "A
-  lead here", no machine, no rules; skill "tower".
+  an argv with its own `--settings` is left as written); lead and eye Claude · Fable, worker Claude · Opus; one recipe per area, "A
+  lead here", no machine, no rules.
 - `cx.timer.every(60000)` for ages, `cx.timer.every(30000)` for settings and machines
   (machines every 2 minutes while Herdr is in the background), `cx.timer.every(5000)` for the
   inbox, `cx.timer.every(2000)` for names, `cx.timer.every(1500)` only while a started task
@@ -1185,8 +1080,6 @@ come from the app's program table.
   eyeStarting, compose, draft, folds, kept, moment, recorded, peeked, act, actor and a few
   more `main.js` names. The inbox and recorder leases are the files `inbox.lease` and
   `recorder.lease` in the tower dir, not shared keys.
-- A fast namer can answer before `terminals()` shows the `task.by=raw` just written: the
-  name is dropped only when `task.by` is there and not `raw`.
 - `tower-new` is run directly as `"$TOWER_NEW"`, so it must stay executable; it is plain `sh`
   and uses only `awk`, `date`, `mv`, `mkdir`, `tr`, `sleep` and `rm`. `tower-project` too
   (`"$TOWER_PROJECT"`), and `python3` to print the answer's text.
@@ -1221,8 +1114,8 @@ come from the app's program table.
   agent shows under Spaces; loading the layout does not move the keyboard out of the
   terminal.
 - `plus` opens the composer; typing and Enter opens a new space running the recipe's agent
-  with the rules, contract and task as its first message; it shows as "Starting…", then
-  as a task with the model's name, and the space carries the same name. Escape closes the
+  with the rules and the facts of the start as its first message; it shows as "Starting…",
+  then as a task with your words ("New task" for its space) until you rename it. Escape closes the
   composer.
 - A blocked agent, anywhere in an item's tree, puts the item under Needs you with its kind
   and sentence, and a click goes to that agent; a lead that finishes unseen moves its item
@@ -1255,8 +1148,7 @@ come from the app's program table.
   Line shows "Personal · 10 done", and Off shows nothing; switching into Personal and
   back clears each.
 - Picking another agent in the composer starts that agent (`hc get` shows its argv), with
-  the skill form of the first message naming the workers' agent and `task.lead` set; with
-  `"skill": null` the full contract goes instead.
+  `task.lead` set.
 - Nothing starts an Eye but your click on the eye icon, and it is the shown area's. Started,
   it is labelled `tower.eye=1 tower.area=<area>` and has its row in that area only; text from the composer reaches it (`hc read`); a waiting
   Eye refuses it; `tower-new <recipe> "<words>"` starts a labelled, named lead and prints

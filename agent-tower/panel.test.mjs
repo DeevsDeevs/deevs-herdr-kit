@@ -544,6 +544,15 @@ jsonl(join(me, ".claude/projects/-home-me-work/lead.jsonl"), [
   { type: "assistant", timestamp: at(7210), cwd: "/home/me/work", message: { id: "l1", role: "assistant", content: [{ type: "tool_use", id: "b1", name: "Bash", input: {
     command: `B="${briefA}"\nhc run --bg --outlive-parent --label task.id=k7-ledger --label task.role=worker --name k7-ledger-export --cwd ~/work/ledger claude "$B"` } }] } },
 ]);
+// A worker the tower skill's spawn started: its brief gets spawn's ending; the lead's spawn line has
+// the brief only, and the lead's first message names the task.
+const briefD = "Count the ledger rows.\n\nWhen done or blocked, report with: node ~/.agents/skills/tower/tower.mjs report \"<one plain sentence> <result file path>\", then finish your turn. You are a worker on task k7-ledger; use the tower skill.";
+jsonl(join(ledger, "dddd.jsonl"), claudeSay(6000, 5500, briefD, { sid: "dddd" }));
+jsonl(join(me, ".claude/projects/-home-me-work/lead2.jsonl"), [
+  { type: "user", timestamp: at(6100), cwd: "/home/me/work", message: { role: "user", content: "You lead task k7-ledger with the tower skill.\nTask: count the rows" } },
+  { type: "assistant", timestamp: at(6050), cwd: "/home/me/work", message: { id: "l2", role: "assistant", content: [{ type: "tool_use", id: "b2", name: "Bash", input: {
+    command: 'node ~/.agents/skills/tower/tower.mjs spawn rows --cwd /home/me/work/ledger "Count the ledger rows."' } }] } },
+]);
 const readAs = (req) => JSON.parse(execFileSync("python3", ["-c", script, JSON.stringify(req)], { encoding: "utf8", env: { ...process.env, HOME: me } }));
 
 // read.py: launch_gone says whether the lead's launch folder is there on that machine.
@@ -557,6 +566,10 @@ assert.equal(ended("claude", 7205, 3690), null, "two fit and both started at onc
 assert.equal(ended("claude", 7195, 6990)?.path, join(ledger, "bbbb.jsonl"), "only one fits a short window");
 assert.equal(ended("claude", 3005, 1990)?.turns.length, 1, "the ended agent's turns, as for a live one");
 assert.equal(ended("codex", 5010, 3990)?.path, join(me, ".codex/sessions", codexDay, "rollout-a.jsonl"), "Codex: the created day, session_meta's cwd");
+// The tower skill's spawn runs workers through env K=V: the agent behind it counts.
+assert.equal(ended("claude", 7205, 3690, ["env", "TOWER_AGENT=claude --model opus", "claude", "--model", "opus", briefA])?.path, join(ledger, "aaaa.jsonl"), "env, then claude");
+assert.equal(ended("claude", 7205, 3690, ["env", "TOWER_WORKER=/made/up/bin/worker-claude", "/made/up/bin/worker-claude", briefA]), null, "env, then a worker script: as the script alone");
+assert.equal(ended("codex", 5010, 3990, ["env", "TOWER_AGENT=codex --no-daemon", "codex", "--no-daemon", "Review the export."])?.path, join(me, ".codex/sessions", codexDay, "rollout-a.jsonl"), "env, then codex");
 assert.equal(ended("codex", 5010, 3990, ["codex"], "/home/me/nowhere"), null);
 assert.equal(ended("pi", 905, 790)?.program, "pi");
 assert.equal(ended("pi", 600, 100), null, "started before created: not this agent");
@@ -567,9 +580,10 @@ const rows = found.tasks.map((t) => [t.task, t.program, t.cwd, t.session, t.name
 assert.deepEqual(rows, [
   ["k7-ledger", "claude", cwd, "aaaa", "k7-ledger-export", 7200, 3700, 1],
   ["k7-ledger", "claude", cwd, "bbbb", null, 7190, 7000, 1],
+  ["k7-ledger", "claude", cwd, "dddd", "k7-ledger-rows", 6000, 5500, 1],
   ["k7-ledger", "codex", cwd, "cx-5000", null, 5000, 4000, 1],
   ["k7-ledger", "pi", cwd, "pi-1", null, 900, 800, 1],
-], "workers of the task only, oldest first; a name where a lead's run line on this machine gives one");
+], "workers of the task only, oldest first; a name where a lead's run or spawn line on this machine gives one");
 assert.deepEqual(readAs({ tasks: { ids: ["q2-trip"] } }).tasks.map((t) => t.session), ["cx-5001"]);
 const unchanged = readAs({ tasks: { ids: ["k7-ledger"], since_s: 86400, have: { [found.tasks[0].path]: [found.tasks[0].mtime, found.tasks[0].size] } } });
 assert.deepEqual([unchanged.tasks[0].same, unchanged.tasks[0].turns], [true, undefined]);
@@ -668,6 +682,8 @@ print(json.dumps([out, sorted(set(opened) | {r.agy_cid(p) for p in r.AGY_FIRST})
     "an ended agy worker: its conversation's turns");
   assert.deepEqual(owlOpened, ["owls-1"], "only conversations made in its start window are opened");
   assert.equal(cid(endedAgy(worker(owls, "gem"), 5005, 3990)[0].terminals.x), "owls-1", "a worker script under another id whose exec line runs agy");
+  const spawned = ["env", "TOWER_AGENT=agy", "sh", "-c", "d=$(pwd -P); exec 'agy' --settings \"{}\" '-i' \"$@\"", "sh", owls];
+  assert.equal(cid(endedAgy(spawned, 5005, 3990)[0].terminals.x), "owls-1", "spawn --agent agy: env, then the sh -c that trusts its folder");
   assert.equal(cid(endedAgy(lead("Lead the made-up barn survey."), 3002, 1995)[0].terminals.x), "lead-2",
     "an ended lead: the word after -i in Herdr's wrapper, --settings before it");
   assert.deepEqual([

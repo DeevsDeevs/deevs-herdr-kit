@@ -499,16 +499,12 @@ const eyeIcon = (size, color) => svg("mods/agent-tower/eye.svg").size(size).flex
 const shownSpace = () => spaces().find((s) => s.active)?.id ?? null;
 // Task titles by task id, so a title outlives its lead's record.
 const TITLES = "agent-tower.titles";
-// The titles the person gave, by task id, put back when an agent writes over one (model.personTitles).
-const OWN_TITLES = "agent-tower.own-titles";
 // A found lead's (or Eye's) one label call, with the names its space.new gave, so they stay ours to
 // keep in step (model.wantedNames).
 const leadLabels = (p) => [
   ...(p.eye ? ["tower.eye=1", ...(p.eyeArea ? [`tower.area=${p.eyeArea}`] : [])] : [...model.leadPairs(p), `${model.TAB_NAME}=${model.LEAD_TAB}`]),
   `${model.SPACE_NAME}=${p.name}`,
 ];
-// How long a start without a title waits for the namer (it answers in about 3 s) before its folder is made.
-const NAMER_WAIT_MS = 8000;
 // Before the rename these lived under agent-tasks.*; read them until the new key is written.
 const sharedOr = (key) => shared(key) ?? shared(key.replace("agent-tower.", "agent-tasks."));
 const pad = (n) => String(n).padStart(2, "0");
@@ -749,7 +745,6 @@ export default class AgentTasks extends View {
     this.busy = null; // since when a send to the Eye or a start from the composer is in flight
     this.chosen = null; // the chip picked since the composer opened
     this.starting = new Map(); // name -> since when its start is between the checks and space.new (model.held)
-    this.skillAt = new Map(); // machine -> Promise<whether the skill is there>
     this.looker = null;
     // Explicit folds and opens, by group id or item key; an item's tree otherwise opens only while
     // something in it works or waits.
@@ -767,7 +762,6 @@ export default class AgentTasks extends View {
     this.lastFocus = undefined; // the focus the selection last followed
     this.lastShown = undefined; // the space on screen at the last render
     this.renaming = null;
-    this.renamedTasks = new Set();
     this.refreshingMachines = null;
     this.scroll = ScrollHandle.new();
     this.scrollEarlier = ScrollHandle.new();
@@ -1057,8 +1051,8 @@ export default class AgentTasks extends View {
   // The one start path, for the composer and for the inbox. reply gets {ok, task, lead} once the
   // lead is labelled, or {ok: false, why}; launched runs when the space is asked for. Refusals
   // toast as before.
-  // title, by: the name it starts with (tower-new --title); without one the namer is asked first and
-  // waited for NAMER_WAIT_MS (the composer stays dimmed with your words meanwhile).
+  // title, by: the name it starts with (tower-new --title); without one the list shows the words and
+  // the space "New task" until its lead names it (tower title) or the person does.
   // accepted(cx, id) runs once the start goes ahead (its machine answers): from then on the only
   // refusal left is a folder that can't be made, said in a toast.
   // project: a project of the recipe's area; the recipe says where the lead runs and gives its agents
@@ -1093,48 +1087,22 @@ export default class AgentTasks extends View {
       } else {
         const id = model.newId();
         accepted(cx, id);
-        // A name late to come still names the task afterwards (nameTask), unless someone named it.
-        let naming = null;
-        if (!title) {
-          naming = this.askNamer(words);
-          title = await Promise.race([naming, new Promise((done) => cx.timer.after(NAMER_WAIT_MS, () => done(null)))]);
-          by = "llm";
-        }
-        // Never the words as a name: the title, else "New task" until the namer's (model.wantedNames).
+        // Never the words as a name: the title, else "New task" (model.wantedNames).
         // findLead tells two starts on one machine apart by name, so a second one is "<name> 2".
         const base = title ? model.plainName(title) : model.NEW_TASK;
         name = base;
         for (let n = 2; this.pending.some((p) => p.name === name) || model.held(this.starting.get(name)); n++) name = `${base} ${n}`;
         this.starting.set(name, mine);
-        const skill = await this.skillOn(machine);
-        if (await this.launch(cx, recipe, words, name, agentId, reply, skill, { id, title, by, naming: title ? null : naming, project })) launched(cx, id);
+        if (await this.launch(cx, recipe, words, name, agentId, reply, { id, title, by, project })) launched(cx, id);
       }
       for (const k of [name, `words:${words}`]) if (this.starting.get(k) === mine) this.starting.delete(k);
       cx.notify();
     });
   }
 
-  // Whether the skill (for the Eye: its Eye part) is on that machine, asked once per machine
-  // and kept for the session; a check that could not run is asked again next time.
-  skillOn(machine, eye = false) {
-    const args = model.skillCheck(this.config.skill, eye);
-    if (!args) return Promise.resolve(false);
-    const key = `${eye ? "eye:" : ""}${machine ?? ""}:${this.config.skill}`;
-    if (!this.skillAt.has(key)) {
-      this.skillAt.set(key, exec("sh", args, { on: machine, timeout: 20000 })
-        .then((r) => r.code === 0)
-        .catch(() => {
-          this.skillAt.delete(key);
-          return false;
-        }));
-    }
-    return this.skillAt.get(key);
-  }
-
-  // skill: whether the skill is on the lead's machine; without it the lead gets the full contract.
   // project: the lead starts in the project's folder on its machine (projectPlace) and keeps its papers
   // in <that folder>/tasks/<slug>-<id>, which is made first.
-  async launch(cx, recipe, words, name, agentId, reply, skill, { id = model.newId(), title = null, by = null, naming = null, project = null } = {}) {
+  async launch(cx, recipe, words, name, agentId, reply, { id = model.newId(), title = null, by = null, project = null } = {}) {
     const machine = recipe.machine ?? null;
     const lead = model.leadAgent(this.config, recipe, agentId ?? (shared(LEAD_PICK) ?? {})[recipe.id]);
     const worker = await this.workerCommand(machine, model.workerAgent(this.config, recipe));
@@ -1143,20 +1111,22 @@ export default class AgentTasks extends View {
       reply?.({ ok: false, why });
       return null;
     };
+    // A task without a name yet takes its folder's name from the first words of the request.
+    const named = title ?? words;
     let place = null;
     if (project) {
       const at = await this.projectPlace(project, machine);
       if (at.why) return refuse(at.why);
-      const dir = model.projectTaskFolder(project, title, id, machine);
+      const dir = model.projectTaskFolder(project, named, id, machine);
       const own = await this.makeFolder(machine, dir);
       if (!own) return refuse(`its folder could not be made in ${dir}`);
       place = { ...at, folder: own };
     }
     // The project's root, else the recipe's folder, else one of its own: never the shown space's (space.new's default).
-    const folder = place?.root ?? recipe.folder ?? await this.makeFolder(machine, model.taskFolder(this.config, recipe.area, title, id));
-    if (!folder) return refuse(`its folder could not be made in ${model.taskFolder(this.config, recipe.area, title, id)}`);
+    const folder = place?.root ?? recipe.folder ?? await this.makeFolder(machine, model.taskFolder(this.config, recipe.area, named, id));
+    if (!folder) return refuse(`its folder could not be made in ${model.taskFolder(this.config, recipe.area, named, id)}`);
     const leadArgv = await this.trustArgv(machine, folder, lead.argv);
-    this.pending.push({ id, name, words, title, by, naming, machine, recipe: recipe.id, area: recipe.area, project: project?.id ?? null, lead: lead.id, reply,
+    this.pending.push({ id, name, words, title, by, machine, recipe: recipe.id, area: recipe.area, project: project?.id ?? null, lead: lead.id, reply,
       before: new Set(spaces().map((s) => s.id)), at: Date.now(), found: false });
     run("space.new", {
       name,
@@ -1165,7 +1135,7 @@ export default class AgentTasks extends View {
       machine: machine ?? "",
       // Its task id and its workers' command in its environment (the skill reads them there).
       argv: model.withEnv({ TOWER_TASK: id, TOWER_WORKER: worker }, leadArgv),
-      task: model.firstMessage(recipe, this.config, id, words, skill, null, worker, place),
+      task: model.firstMessage(recipe, id, words, { place, folder, unnamed: !title }),
     });
     this.looker ??= cx.timer.every(1500, (cx) => this.lookForLeads(cx));
     return id;
@@ -1283,7 +1253,6 @@ export default class AgentTasks extends View {
       recipe = this.config.recipes.find((r) => r.id === recipe.id) ?? recipe;
       const silent = machine ? await silentNow([`${machine}/x`]) : [];
       if (silent.length) return fail(cx, silentWords(silent, "started"));
-      const skill = await this.skillOn(machine);
       const agent = as === "lead" ? model.leadAgent(this.config, recipe, agentId)
         : this.config.agents.find((a) => a.id === agentId) ?? model.workerAgent(this.config, recipe);
       const worker = as === "lead" ? await this.workerCommand(machine, model.workerAgent(this.config, recipe)) : null;
@@ -1310,7 +1279,7 @@ export default class AgentTasks extends View {
         // A task moved into the project keeps its own folder (nothing moves): that is where its papers are.
         home = { ...at, folder: (own?.code === 0 && own.stdout.trim()) || folder };
       }
-      const task = model.joinMessage(recipe, this.config, item, as, words, skill, worker, home);
+      const task = model.joinMessage(recipe, item, as, words, { place: home, folder });
       const tab = as === "lead" ? { name: model.LEAD_TAB } : {};
       const space = item.space && (item.space.machine ?? null) === machine ? spaces().find((s) => s.id === item.space.id) : null;
       if (space) {
@@ -1369,7 +1338,6 @@ export default class AgentTasks extends View {
         cx.notify();
         return;
       }
-      if (!p.title && p.naming) await this.nameTask(p.id, terminal.address, p.naming);
     });
   }
 
@@ -1378,7 +1346,6 @@ export default class AgentTasks extends View {
   // "Start": the shown area's Eye, a space named "Eye · <area>" on this computer in its folder, its
   // agent (the area's own, else roles.eye) and its first message, with TOWER_AREA in its
   // environment; its terminal is then labelled tower.eye=1 tower.area=<area>. Only from Start.
-  // The skill form only when the skill on this computer has an Eye part; else the full text.
   startEye(cx, area = this.shownArea()?.id, reply = null) {
     if (!area || this.eyeStarting(area) || model.eyeOff(this.config ?? liveConfig, area)) return reply?.({ ok: false, why: "it is starting already, or the area has no Eye" });
     const key = eyeKey(area);
@@ -1389,7 +1356,6 @@ export default class AgentTasks extends View {
     cx.spawn(async (cx) => {
       // The settings as they are now (you may have switched its agent since Herdr started).
       this.config = await loadConfig();
-      const skill = await this.skillOn(null, true);
       const agent = model.eyeAgentOf(this.config, own);
       // A folder of its own (per area: the tower folder's eye/<area>), unless the settings name one.
       const dir = towerDir();
@@ -1405,7 +1371,7 @@ export default class AgentTasks extends View {
         TOWER_AREA: own,
       }, await this.trustArgv(null, folder, agent.argv));
       this.pending.push({ id: model.newId(), eye: key, eyeArea: own, name, words: name, machine: null, before: new Set(spaces().map((s) => s.id)), at: Date.now(), found: false, reply });
-      run("space.new", { name, folder, machine: "", argv, task: model.eyeMessage(skill ? this.config : { ...this.config, skill: null }, own) });
+      run("space.new", { name, folder, machine: "", argv, task: model.eyeMessage(this.config, own) });
       this.looker ??= cx.timer.every(1500, (cx) => this.lookForLeads(cx));
       if (this.starting.get(`Eye:${key}`) === mine) this.starting.delete(`Eye:${key}`);
       cx.notify();
@@ -1568,10 +1534,6 @@ export default class AgentTasks extends View {
         answer(await adopt.runAdopt(req.adopt, this.adoptEnv()));
         continue;
       }
-      if (req?.names) {
-        answer(await this.namesRequest(req.names));
-        continue;
-      }
       if (req?.projects) {
         Promise.resolve(this.projectRequest(req.projects, req.by ?? null, now - at)).then(answer, (e) => answer({ ok: false, why: String(e?.message ?? e) }));
         continue;
@@ -1597,7 +1559,7 @@ export default class AgentTasks extends View {
         continue;
       }
       if (!checked.ok) answer({ ok: false, why: checked.why });
-      // Answered as soon as the start goes ahead, before the namer's wait and the folder (tower-new
+      // Answered as soon as the start goes ahead, before the folder is made (tower-new
       // gives up after 25 s, and an Eye told "nothing was started" would start it twice); a later
       // failure shows in a toast.
       else this.startTask(cx, checked.recipe, checked.words, checked.agent, {
@@ -1626,22 +1588,14 @@ export default class AgentTasks extends View {
     const now = Date.now();
     this.namesTried ??= new Map();
     for (const [k, at] of this.namesTried) if (now - at > 60000) this.namesTried.delete(k);
-    const terms = terminals();
-    // Your titles win: one an agent wrote over is put back (model.personTitles).
-    const guard = model.personTitles(this.items, sharedOr(OWN_TITLES) ?? {}, terms, this.reach);
-    if (guard.next) setShared(OWN_TITLES, guard.next);
-    const putBack = guard.putBack.filter((b) => !this.namesTried.has(`${b.address}=${b.pairs[0]}`));
-    // While a title is put back, names wait a tick: the space never takes the overwritten title.
-    const todo = putBack.length ? [] : model.nameChanges(model.wantedNames({ terms, spaces: spaces(), items: this.items }))
+    const todo = model.nameChanges(model.wantedNames({ terms: terminals(), spaces: spaces(), items: this.items }))
       .filter((c) => !off.has(c.machine) && !this.namesTried.has(`${c.id}=${c.to}`));
-    if (!todo.length && !putBack.length) return;
+    if (!todo.length) return;
     for (const c of todo) this.namesTried.set(`${c.id}=${c.to}`, now);
-    for (const b of putBack) this.namesTried.set(`${b.address}=${b.pairs[0]}`, now);
     // A stuck machine link can hang the labels: no second batch for 10 minutes, as for machines.
     const mine = (this.namingNow = Date.now());
     cx.spawn(async () => {
       try {
-        for (const b of putBack) await hc(["label", b.address, ...b.pairs]).catch(() => null);
         await this.setNames(todo);
       } finally {
         if (this.namingNow === mine) this.namingNow = null;
@@ -1659,16 +1613,6 @@ export default class AgentTasks extends View {
       else run(c.kind === "space" ? "space.rename" : "tab.rename", { id: c.id, name: c.to });
     }
     return failed;
-  }
-
-  // tower-names: what the names would be (a dry run), or set them; named also takes a person's.
-  async namesRequest(r) {
-    const wanted = model.wantedNames({ terms: terminals(), spaces: spaces(), items: this.items ?? [], named: r.named === true, only: r.space ?? null });
-    if (r.space && !wanted.length) return { ok: false, why: `no space "${r.space}" holds a task` };
-    if (r.apply !== true) return { ok: true, applied: false, text: model.namesText(wanted) };
-    const failed = await this.setNames(model.nameChanges(wanted));
-    return { ok: !failed, applied: true, ...(failed ? { why: `${failed} label call${failed === 1 ? "" : "s"} failed` } : {}),
-      text: model.namesText(wanted, { apply: true, failed }) };
   }
 
   // tower-project (model.checkProjectRequest): new makes the folder (with tasks/ and .chains/) on its
@@ -1742,37 +1686,6 @@ export default class AgentTasks extends View {
     if (old != null) await writeTextFile(path, text, old).catch(() => null);
   }
 
-  // A small model names the task: its name, or null (said once per session in Herdr's log).
-  async askNamer(words) {
-    const namer = this.config.roles.namer;
-    // stdin closed: a namer that also reads stdin (claude -p) would wait for it, then fail.
-    const r = await exec("sh", ["-c", '"$@" </dev/null', "sh", namer[0], ...model.namerArgs(namer, model.namePrompt(words))], { timeout: 60000 })
-      .catch((e) => ({ code: -1, stderr: String(e?.message ?? e) }));
-    const name = r?.code === 0 ? model.acceptName(r.stdout) : null;
-    if (!name && !this.namerFailed) {
-      this.namerFailed = true;
-      console.log(`agent-tower: the namer gave no name (exit ${r?.code}): ${(r?.stderr || r?.stdout || "").trim().split("\n").pop()}`);
-    }
-    return name;
-  }
-
-  // The namer's late name, unless someone named the task meanwhile (you, its lead): your words stay
-  // when it fails. renamedTasks covers a rename terminals() doesn't show yet.
-  async nameTask(taskId, address, naming) {
-    const name = await naming;
-    if (!name || this.renamedTasks.has(taskId)) return;
-    // Someone named it meanwhile (you, its lead): terminals() may not show a label written a moment
-    // ago, so the lead's labels are read again right before the write.
-    const now = await hc(["get", address, "--json"]).catch(() => null);
-    let by = null;
-    try {
-      by = JSON.parse(now?.stdout ?? "null")?.labels?.["task.by"] ?? null;
-    } catch {}
-    if (now?.code !== 0 || by !== "raw") return;
-    const w = await hc(["label", address, `task.title=${name}`, "task.by=llm"]).catch(() => null);
-    if (w?.code === 0 && !this.renamedTasks.has(taskId)) this.rememberTitle(taskId, name);
-  }
-
   // Also taken in a render (takeRequest), where cx.notify throws: state first, a redraw only when
   // not drawing (a double click).
   beginRename(key, cx, drawing = false) {
@@ -1805,9 +1718,6 @@ export default class AgentTasks extends View {
     this.endRename(cx);
     if (!item?.lead || !title) return;
     const taskId = item.taskId ?? model.newId();
-    this.renamedTasks.add(taskId);
-    // Yours from now on: an agent's write over it is put back (nameTick).
-    setShared(OWN_TITLES, { ...(sharedOr(OWN_TITLES) ?? {}), [taskId]: { title, by: "you", address: item.lead.address } });
     const pairs = item.taskId
       ? [`task.title=${title}`, "task.by=you"]
       : [`task.id=${taskId}`, "task.role=lead", `task.title=${title}`, "task.by=you"];

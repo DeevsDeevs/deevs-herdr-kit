@@ -57,12 +57,6 @@ export const exec = (cmd, args = [], opts = {}) => {
     fx().scripts.push([opts.on ?? null, path, args[5]]);
     return Promise.resolve({ code: 0, stdout: path, stderr: "" });
   }
-  // The namer (main.js askNamer): fx().namer(prompt) gives its answer, or a promise of one.
-  if (cmd === "sh" && args[1] === '"$@" </dev/null' && fx().namer) {
-    const prompt = args.find((a) => a.includes("<task>"));
-    (fx().namerAsked ??= []).push(prompt);
-    return Promise.resolve(fx().namer(prompt)).then((name) => ({ code: name ? 0 : 1, stdout: name ? `${name}\n` : "", stderr: "" }));
-  }
   const files = fx().files;
   if (cmd === "find") {
     if (fx().failFind > 0) {
