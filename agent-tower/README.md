@@ -24,11 +24,12 @@ and Details take turns; `tower-wide` gives Details 420px; `tower-stack` puts Det
 list. `tower-work`, `tower-personal` and `tower-investing` are areas' own windows (an area's
 `layout`; see [examples/investing](examples/investing)); `tower-window` is the old whole-window
 layout, still understood but no longer switched to. The start script for the Eye,
-`tower-new`, `tower-project`, `tower-adopt`, `tower-names` and `tower-eye` (below) ship inside the mod folder. Bind the window in `keys.json`
+`tower-new`, `tower-project`, `tower-adopt` and `tower-eye` (below) ship inside the mod folder. Bind the window in `keys.json`
 ([keys.json](keys.json)): `{ "global": { "ctrl-s t": "mod.open:agent-tower" } }`.
 
-Optional: the `tower` skill at `~/.agents/skills/tower/SKILL.md` on each machine where
-leads run (without it a lead gets the same rules in its first message), and settings (below).
+Needed: the `tower` skill at `~/.agents/skills/tower/` on each machine where leads or workers
+run (its `SKILL.md` and its commands, `tower.mjs`); a lead's first message only names it and gives
+the facts of its start. Optional: settings (below).
 
 ## Settings
 
@@ -47,8 +48,7 @@ falls back to its default and a toast names it.
   program: Claude `--resume {session}`, Codex `resume {session}`, pi `--session {session}`, agy
   `--conversation {session}`; another program gets none.
 - `roles`: the default agent per role, by agent id: `eye`, `lead`, `worker` (default: Fable for
-  the Eye and leads, Opus for workers); and `namer`, the command that names a new task (an argv;
-  the task goes in after `-p`). A file may name just one.
+  the Eye and leads, Opus for workers). A file may name just one.
 - `areas`: `[{ "id", "label" }]`, plus per area:
   - `default`: true for the area shown first;
   - `machines`: hc machines whose tasks belong here (the first is where it "lives", so rows
@@ -69,8 +69,8 @@ falls back to its default and a toast names it.
   `<tower folder>/eye/<area id>`) and `rules` (lines put first in its message). Its agent is
   `roles.eye` unless the area names one.
 - `taskRoot`: where a task lives when its recipe names no `folder`, at the top or per area
-  (default `~/tasks`): `<taskRoot>/<slug>-<task id>`, the slug from the task's title at birth
-  (never the words typed; `<taskRoot>/<task id>` when it has none yet), made on the lead's
+  (default `~/tasks`): `<taskRoot>/<slug>-<task id>`, the slug from the task's title at birth,
+  else from the first few words of the request, made on the lead's
   machine and never moved or renamed after. A start whose folder can't be made is refused; a task never
   takes the shown space's folder.
 - `projects`: named homes that hold several tasks on any machines, `[{ "id", "label", "area" }]`
@@ -83,9 +83,6 @@ falls back to its default and a toast names it.
   lead carries `task.project=<id>`. `tower-project` (below) writes this key for you. Example:
   `{ "id": "kite", "label": "Kite", "area": "personal", "home": "vps", "folders": { "": "~/kite" } }`:
   plan and chain on vps in `~/projects/kite`; a lead here works in `~/kite`.
-- `skill`: the skill leads and the Eye follow (default `"tower"`); `null` sends the full rules
-  (`contract`) in the first message instead.
-- `contract`: those full rules, as text (`{id}` is the task id).
 - `perf`: `true` appends one line per render (view, milliseconds, elements; for the list and the
   stage also the model pass's milliseconds and one word for what made it run; for a list draw
   over 30 ms also each part's milliseconds and its largest single step), per command (its
@@ -118,10 +115,9 @@ The Eye on Codex, leads on Opus, workers on Sonnet:
 ## What it reaches for
 
 - **This computer:** `hc machine ls`, `label`, `kill`, `rm`, `ls --all` and `send` (to the
-  shown area's Eye, only what you type; never `--force`); `claude -p --model haiku` to name a new task
-  (`roles.namer`); `mkdir`, `ls`, `date`, `rm` on `~/.config/agent-tower/inbox` and
-  `outbox`, which `tower-new`, `tower-adopt`, `tower-names` and `tower-eye` write; `grep -qx '## Eye'` on the tower skill before
-  starting the Eye; Herdr's `knownAgents()` for the picker's icons; `open` or `xdg-open`
+  shown area's Eye, only what you type; never `--force`); `mkdir`, `ls`, `date`, `rm` on
+  `~/.config/agent-tower/inbox` and `outbox`, which `tower-new`, `tower-adopt` and `tower-eye`
+  write; Herdr's `knownAgents()` for the picker's icons; `open` or `xdg-open`
   for a pull request link; `sh -c 'mkdir -p … && printf … >> …'` to append a line to
   `~/.config/agent-tower/use.jsonl` when you switch a view, shape or variant; `mkdir` and
   `hc read <agent> --lines 18` for Timeline's record (above). It reads
@@ -145,8 +141,7 @@ The Eye on Codex, leads on Opus, workers on Sonnet:
   the contents of this project?". agy adds that to its own settings for the session only: nothing
   is written, and `~/.gemini/antigravity-cli/settings.json` need not exist. An agent whose argv
   already carries `--settings` starts as written.
-- **The machine a task runs on:** `sh -c 'test -f "$HOME/.agents/skills/$1/SKILL.md"' sh
-  tower` once per session, and for the panel `python3` with
+- **The machine a task runs on:** for the panel `python3` with
   [read.py](mods/agent-tower-panel/read.py), which reads
   the lead's and workers' transcripts under `~/.claude`, `~/.codex`, `~/.pi` or, for agy,
   `~/.gemini/antigravity-cli/brain/<conversation>/.system_generated/logs/transcript.jsonl` (found
@@ -187,9 +182,12 @@ The Eye on Codex, leads on Opus, workers on Sonnet:
   under "Workers" (they are all that is left of it); the list still shows them as shell rows.
 - **New lead** gives a task a fresh lead in a new tab of its space and folder, as the same task.
   The old lead stays as a worker while its agent runs, else as a plain shell; its question is
-  cleared. The new lead asks the old one for a handover (a chain) unless it is blocked on you, asks
-  you again what still waits on you, and the task's workers report
-  to the new lead from then on (tower skill). A row whose lead
+  cleared. The new lead asks the old one for a handover (a chain link and its open question, the
+  skill's `handover` command with the old lead's address from its first message) unless it is
+  blocked on you; the old one answers and stops leading for good, passing on only the workers'
+  reports that still reach it.
+  The new lead asks you again what still waits on you, and the task's workers report to the new
+  lead from then on (the skill's `report` command finds it). A row whose lead
   ended says "lead ended". With a task selected, the composer's "in <title>" chip starts a lead
   or a worker inside it instead of a new task.
 - **Restart lead**, for a task whose lead says "lead ended" (its agent quit, its terminal kept a
@@ -211,15 +209,13 @@ The Eye on Codex, leads on Opus, workers on Sonnet:
 - A space made with the list's "New space" is a task from birth: titled with the space's name, in
   the area shown. An agent you open later in one of its tabs joins it as a worker.
 - Earlier lists its tasks newest first, one line each.
-- A task is named at birth: by the Eye (`tower-new --title`), else by the namer, which a start
-  from the list's box waits up to 8 s for (the composer stays dimmed meanwhile). Its lead names it
-  again once it understands the work. A title you gave (Rename, `--yours`, adopt) is put back
-  if an agent writes over it.
+- A task is named once: at its start by the Eye (`tower-new --title`), else by its lead once it
+  understands the work (the skill's `title` command, which never writes over your name or the
+  Eye's); after that only you rename it (Rename). Until then the list shows your words.
 - Herdr's own screens name a task's space after its title and its tabs lead, a worker's role
   (its hc name without the task id), shell or Eye. A task with no title yet has a "New task"
-  space with a "lead" tab until the namer's title comes (if the namer fails, until a Rename). A space still carrying Herdr's own name (its folder's) takes its task's title at
-  once; only a name someone typed is kept. `tower-names` shows what it would rename
-  (`--apply` does it; `--named` also replaces names you typed).
+  space with a "lead" tab until it is named. A space still carrying Herdr's own name (its
+  folder's) takes its task's title at once; only a name someone typed is kept.
 - `tower-eye status|start|end [--area <id>]` shows, starts or ends an area's Eye without a click.
 - Right-click a task for Move to project (in an area with projects).
 

@@ -52,21 +52,10 @@ assert.deepEqual(JSON.parse(words[1]), { trustedWorkspaces: [sub] });
 assert.ok(!existsSync(join(home, ".gemini")), "no settings written");
 assert.equal(model.workerScript(["claude"]), '#!/bin/sh\nexec claude "$@"\n', "other agents' scripts unchanged");
 
-// A lead without the skill is told to start workers with the worker script ($TOWER_WORKER), which
-// trusts an agy worker's folder for its session; with no script (it could not be written), the argv as before.
-const noSkill = { ...def, skill: null, roles: { ...def.roles, worker: "agy" } };
-const workersLine = (worker) => model.firstMessage(def.recipes[1], noSkill, "k1", "made-up words", false, null, worker).split("\n").at(-2);
-assert.equal(workersLine("/made/up/bin/worker-agy"), "Start workers with: /made/up/bin/worker-agy (on another machine: agy -i)");
-assert.equal(workersLine("/made up/bin/worker-agy"), "Start workers with: '/made up/bin/worker-agy' (on another machine: agy -i)");
-assert.equal(workersLine("agy -i"), "Start workers with: agy -i");
-assert.equal(workersLine(null), "Start workers with: agy -i");
-// The script is on the lead's machine only: a worker that needs no trust step keeps its argv, which
-// works on every machine.
-const claudeWorkers = { ...def, skill: null };
-assert.equal(model.firstMessage(def.recipes[1], claudeWorkers, "k1", "made-up words", false, null, "/made/up/bin/worker-claude-opus").split("\n").at(-2),
-  `Start workers with: ${model.shellQuote(model.workerAgent(claudeWorkers, def.recipes[1]).argv)}`);
-const lead = { address: "t1", state: "live", program: { agent: true }, labels: { "task.id": "k1", "task.title": "Pond survey" } };
-const joined = model.joinMessage(def.recipes[1], noSkill, { taskId: "k1", lead, live: [lead] }, "lead", "made-up words", false, "/made/up/bin/worker-agy");
-assert.ok(joined.includes("\nStart workers with: /made/up/bin/worker-agy (on another machine: agy -i)\n"), joined);
+// On another machine the skill's spawn runs the script's text with sh -c (the script file is on the
+// lead's machine only): the same words, the trust taken from where it runs (its --cwd there).
+const body = model.workerScript(["agy", "-i"]);
+const viaSh = execFileSync("sh", ["-c", body, "sh", "a brief, with 'quotes'"], { cwd: join(home, "sub-link"), env: { ...process.env, HOME: home, PATH: `${bin}:${process.env.PATH}` }, encoding: "utf8" });
+assert.equal(viaSh, out, "sh -c of its text: the same argv as the script");
 rmSync(home, { recursive: true, force: true });
 console.log("ok agy");

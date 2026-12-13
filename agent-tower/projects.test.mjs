@@ -133,13 +133,8 @@ const lead = (address, id, labels = {}) => ({ address, state: "live", status: "i
   assert.ok(model.leadPairs({ id: "k1", words: "w", recipe: "r", area: "personal", lead: "x", project: "north-field" }).includes("task.project=north-field"));
   assert.ok(!model.leadPairs({ id: "k1", words: "w", recipe: "r", area: "personal", lead: "x" }).some((p) => p.startsWith("task.project")));
   const place = { project: config.projects[0], root: "/home/me/projects/north-field", folder: "/home/me/projects/north-field/tasks/fence-k1" };
-  const msg = model.firstMessage({ id: "r", rules: ["Made-up rule."] }, config, "k1", "fix the fence", true, null, null, place);
-  assert.equal(msg, 'Made-up rule.\nThis task is in the project "North field" (id north-field), at /home/me/projects/north-field; its chain is north-field there. Your task\'s folder, for your own papers: /home/me/projects/north-field/tasks/fence-k1.\nLead task k1 with the tower skill (questions to me go through task.ask): fix the fence');
-  const full = model.firstMessage({ id: "r" }, { ...config, skill: null }, "k1", "w", false, null, null, place);
-  assert.ok(full.startsWith("This task is in the project") && full.includes("load the project's chain") && full.includes("tell the person it should be a project"));
-  // The rules say the same in the contract, the Eye's text and the skill (when it is here).
-  const eyeText = model.eyeMessage({ ...config, skill: null }, "personal");
-  for (const words of ["--project <project id>", "use a recipe on the project's home or on this computer", "start it loose when none fits", "Make a project only when they ask", "Move a task only on their word"]) assert.ok(eyeText.includes(words), words);
+  const msg = model.firstMessage({ id: "r", rules: ["Made-up rule."] }, "k1", "fix the fence", { place, folder: "/not/used" });
+  assert.equal(msg, 'Made-up rule.\nYou lead task k1 with the tower skill.\nThis task is in the project "North field" (id north-field), at /home/me/projects/north-field; its chain is north-field there. Your task\'s folder, for your own papers: /home/me/projects/north-field/tasks/fence-k1.\nTask: fix the fence');
 }
 
 // tower-project new: the folder made on its machine, then the settings written over what was read;
@@ -240,8 +235,8 @@ const lead = (address, id, labels = {}) => ({ address, state: "live", status: "i
   assert.ok(fx.hcCalls.find((x) => x[0] === "label" && x[1] === "t9").includes("task.project=north-field"));
   // Away from home: a lead on this computer in a project whose home is vps works in the project's
   // folder here (folders[""]), keeps its own chain and papers here, and is given the exact lines for
-  // the plan, rules and project chain on vps; workers on vps get the folder there and a spelled-out
-  // agent command.
+  // the plan, rules and project chain on vps; workers on vps get the folder there (the skill's spawn
+  // gives them the agent command).
   const b = await ask({ recipe: "personal-lead", words: "made-up shed words", title: "Shed roof", project: "far-shed" });
   assert.ok(b.ok, JSON.stringify(b));
   const away = fx.runs.filter((r) => r[0] === "space.new").at(-1)[1];
@@ -256,7 +251,7 @@ const lead = (address, id, labels = {}) => ({ address, state: "live", status: "i
     "Its instructions: hc file read --on vps /home/me/projects/far-shed/AGENTS.md (else CLAUDE.md).",
     "Its chain: hc exec --on vps --cwd /home/me/projects/far-shed -- /made/up/bin/node /home/me/.agents/skills/chains/chain.mjs context far-shed.",
     "A link to its chain: write the link to a file, then hc exec -i --on vps --cwd /home/me/projects/far-shed -- /made/up/bin/node /home/me/.agents/skills/chains/chain.mjs save far-shed --next \"<next step>\" < <that file>.",
-    "On vps the project's folder is /home/me/projects/far-shed: start a worker there with --on vps --cwd /home/me/projects/far-shed (or a folder under it) and the agent command claude --model opus --permission-mode auto.",
+    "On vps the project's folder is /home/me/projects/far-shed: a worker there starts with --on vps --cwd /home/me/projects/far-shed (or a folder under it).",
   ]) assert.ok(away.task.includes(line), `${line}\n---\n${away.task}`);
   // A lead on a server that is not the project's home: refused with its reason, nothing made; home's
   // machine itself is fine (rate-study lives on vps).
