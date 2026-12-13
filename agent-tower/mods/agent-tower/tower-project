@@ -1,19 +1,22 @@
 #!/bin/sh
-# tower-project new <id> --label <Label> [--area <id>] [--machine <m>] [--folder <path>]
+# tower-project new <id> --label <Label> [--area <id>] [--home <m>] [--folder <path>]
+# tower-project folder <project id> <machine> <path>
 # tower-project ls [--area <id>]
 # tower-project move <task id> <project id | none>
-# Projects: a named home on one machine that holds several tasks (the settings' "projects").
-# new makes the folder with tasks/ and .chains/ on the machine (default: ~/projects/<id> on the area's
-# first machine, else this computer; --machine "" is this computer; --folder registers any folder,
-# existing or not) and adds the project to the settings file, written only over the text it read, so
-# a concurrent edit is kept; it refuses an id that is taken or a folder it can't make. ls lists the
-# projects with their tasks. move labels the task's lead task.project=<id> (none: no project) and
-# moves no files.
+# Projects: a named home for several tasks on any machines (the settings' "projects"). Its plan, rules
+# and chain are only in its folder on its home machine.
+# new makes the folder with tasks/ and .chains/ on its home (default: the area's first machine, else
+# this computer; "" is this computer; --machine is the older name of --home), ~/projects/<id> there unless --folder registers another, and
+# adds the project to the settings file, written only over the text it read, so a concurrent edit is
+# kept; it refuses an id that is taken or a folder it can't make. folder sets and makes the project's
+# folder on one machine ("" this computer; without one a machine's is ~/projects/<id>, made on first
+# use). ls lists the projects with their tasks. move labels the task's lead task.project=<id> (none:
+# no project), on any machine, and moves no files.
 # Agent Tower (the Herdr mod) does it: the request goes to ~/.config/agent-tower/inbox as tower-new's
 # do; the answer is printed. An Eye (TOWER_AREA set) acts on its own area only. Exits 0 when done, 1
 # when not, 2 on wrong usage.
 set -u
-usage='usage: tower-project new <id> --label <Label> [--area <id>] [--machine <m>] [--folder <path>] | ls [--area <id>] | move <task id> <project id | none>'
+usage='usage: tower-project new <id> --label <Label> [--area <id>] [--home <m>] [--folder <path>] | folder <project id> <machine> <path> | ls [--area <id>] | move <task id> <project id | none>'
 bad() { echo "$usage" >&2; exit 2; }
 esc() {
   printf '%s' "$1" | tr -d '\001-\010\013\014\016-\037\177' | awk 'BEGIN { ORS = "" } { gsub(/\\/, "\\\\"); gsub(/"/, "\\\""); gsub(/\t/, "\\t"); gsub(/\r/, "\\r"); if (NR > 1) printf "\\n"; print }'
@@ -33,7 +36,7 @@ case "$what" in
       case "$1" in
         --label) label="$2" ;;
         --area) fields="$fields, \"area\": \"$(esc "$2")\"" ;;
-        --machine) fields="$fields, \"machine\": \"$(esc "$2")\"" ;;
+        --home|--machine) fields="$fields, \"home\": \"$(esc "$2")\"" ;;
         --folder) fields="$fields, \"folder\": \"$(esc "$2")\"" ;;
         *) bad ;;
       esac
@@ -41,6 +44,10 @@ case "$what" in
     done
     [ -n "$label" ] || bad
     fields="$fields, \"label\": \"$(esc "$label")\""
+    ;;
+  folder)
+    [ $# -eq 3 ] || bad
+    fields="\"id\": \"$(esc "$1")\", \"machine\": \"$(esc "$2")\", \"folder\": \"$(esc "$3")\""
     ;;
   ls)
     if [ $# -gt 0 ]; then

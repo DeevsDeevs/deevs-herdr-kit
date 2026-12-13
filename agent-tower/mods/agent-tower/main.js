@@ -1061,15 +1061,15 @@ export default class AgentTasks extends View {
   // waited for NAMER_WAIT_MS (the composer stays dimmed with your words meanwhile).
   // accepted(cx, id) runs once the start goes ahead (its machine answers): from then on the only
   // refusal left is a folder that can't be made, said in a toast.
-  // project: a project of the recipe's area, whose machine and folder the task takes (the recipe gives
-  // its agents and rules).
+  // project: a project of the recipe's area; the recipe says where the lead runs and gives its agents
+  // and rules, the project the folder there (model.projectStartWhy refuses a server that isn't home).
   startTask(cx, recipe, words, agentId, { title = null, by = null, project = null, reply = () => {}, launched = () => {}, accepted = () => {} } = {}) {
     if (this.pending.some((p) => !p.eye && p.words === words) || model.held(this.starting.get(`words:${words}`))) {
       notify({ title: "That task is still starting", body: "Wait for it, or use other words.", level: "warning" });
       reply({ ok: false, why: "a task with these words is still starting" });
       return;
     }
-    const machine = project ? project.machine ?? null : recipe.machine ?? null;
+    const machine = recipe.machine ?? null;
     const mine = Date.now();
     this.starting.set(`words:${words}`, mine);
     let name = null;
@@ -1079,10 +1079,11 @@ export default class AgentTasks extends View {
       recipe = this.config.recipes.find((r) => r.id === recipe.id) ?? recipe;
       const gone = project && !this.config.projects.some((p) => p.id === project.id);
       project = project ? this.config.projects.find((p) => p.id === project.id) ?? project : null;
+      const away = project && !gone ? model.projectStartWhy(project, machine) : null;
       // Never start on a machine that does not answer: say so and keep the words.
       const silent = machine ? await silentNow([`${machine}/x`]) : [];
-      if (gone) {
-        const why = `the project ${project.id} is no longer in the settings`;
+      if (gone || away) {
+        const why = away ?? `the project ${project.id} is no longer in the settings`;
         notify({ title: "The task didn't start", body: why, level: "error" });
         reply({ ok: false, why });
       } else if (silent.length) {
@@ -1131,10 +1132,10 @@ export default class AgentTasks extends View {
   }
 
   // skill: whether the skill is on the lead's machine; without it the lead gets the full contract.
-  // project: the lead starts in the project's root (its real path there) and keeps its papers in
-  // <project folder>/tasks/<slug>-<id>, which is made first.
+  // project: the lead starts in the project's folder on its machine (projectPlace) and keeps its papers
+  // in <that folder>/tasks/<slug>-<id>, which is made first.
   async launch(cx, recipe, words, name, agentId, reply, skill, { id = model.newId(), title = null, by = null, naming = null, project = null } = {}) {
-    const machine = project ? project.machine ?? null : recipe.machine ?? null;
+    const machine = recipe.machine ?? null;
     const lead = model.leadAgent(this.config, recipe, agentId ?? (shared(LEAD_PICK) ?? {})[recipe.id]);
     const worker = await this.workerCommand(machine, model.workerAgent(this.config, recipe));
     const refuse = (why) => {
@@ -1144,13 +1145,12 @@ export default class AgentTasks extends View {
     };
     let place = null;
     if (project) {
-      const r = await exec("sh", ["-c", model.REAL_DIR_SCRIPT, "real", project.folder], { on: machine, timeout: 15000 }).catch(() => null);
-      const root = r?.code === 0 ? r.stdout.trim() : "";
-      if (!root) return refuse(`the project's folder ${project.folder} is not there on ${machine ?? "this computer"}`);
-      const dir = model.projectTaskFolder(project, title, id);
+      const at = await this.projectPlace(project, machine);
+      if (at.why) return refuse(at.why);
+      const dir = model.projectTaskFolder(project, title, id, machine);
       const own = await this.makeFolder(machine, dir);
       if (!own) return refuse(`its folder could not be made in ${dir}`);
-      place = { project, root, folder: own };
+      place = { ...at, folder: own };
     }
     // The project's root, else the recipe's folder, else one of its own: never the shown space's (space.new's default).
     const folder = place?.root ?? recipe.folder ?? await this.makeFolder(machine, model.taskFolder(this.config, recipe.area, title, id));
@@ -1169,6 +1169,25 @@ export default class AgentTasks extends View {
     });
     this.looker ??= cx.timer.every(1500, (cx) => this.lookForLeads(cx));
     return id;
+  }
+
+  // A project's place for a lead on machine (model.projectLine without the task's folder), or {why}:
+  // the project's folder there, made on first use (its real path); for a lead on this computer, the
+  // project's folders on its other machines, made too (one that doesn't answer is left out), and its
+  // home's memory when home is elsewhere (home must answer: the lead reads it from there).
+  async projectPlace(project, machine) {
+    const why = model.projectStartWhy(project, machine);
+    if (why) return { why };
+    const home = model.projectHome(project);
+    const make = (m) => exec("sh", ["-c", model.PROJECT_MKDIR_SCRIPT, "mk", model.projectFolderOn(project, m)], { on: m, timeout: 15000 })
+      .then((r) => (r.code === 0 && r.stdout.trim() ? r.stdout.trim().split("\n") : null), () => null);
+    const elsewhere = machine ? [] : model.projectMachines(project).filter((m) => m);
+    const [here, ...there] = await Promise.all([make(machine), ...elsewhere.map(make)]);
+    if (!here) return { why: `the project's folder ${model.projectFolderOn(project, machine)} could not be made on ${machine ?? "this computer"}` };
+    const at = (m) => there[elsewhere.indexOf(m)];
+    if (home !== machine && !at(home)) return { why: `the project's memory is on ${home}, which does not answer` };
+    const away = home === machine ? null : { machine: home, root: at(home)[0], node: at(home)[1] || "node", chain: at(home)[2] || "~/.agents/skills/chains/chain.mjs" };
+    return { project, root: here[0], away, others: elsewhere.filter((m) => at(m)).map((m) => ({ machine: m, folder: at(m)[0] })) };
   }
 
   // A task's folder made on its machine (~ is that machine's home): its full path, or null.
@@ -1280,13 +1299,16 @@ export default class AgentTasks extends View {
       // A new lead of a project task: the project and the task's folder there, when it is found.
       const project = as === "lead" ? this.config.projects.find((p) => p.id === model.projectOf(item) && p.area === item.area) : null;
       let home = null;
+      // Refused as a fresh start is: a lead on a server other than the project's home (it can't reach
+      // the memory), a home that doesn't answer, a folder that can't be made.
       if (project) {
-        const [root, own] = await Promise.all([
-          exec("sh", ["-c", model.REAL_DIR_SCRIPT, "real", project.folder], { on: machine, timeout: 15000 }).catch(() => null),
-          exec("sh", ["-c", model.PROJECT_TASK_DIR_SCRIPT, "dir", project.folder, item.taskId], { on: machine, timeout: 15000 }).catch(() => null),
+        const [at, own] = await Promise.all([
+          this.projectPlace(project, machine),
+          exec("sh", ["-c", model.PROJECT_TASK_DIR_SCRIPT, "dir", model.projectFolderOn(project, machine), item.taskId], { on: machine, timeout: 15000 }).catch(() => null),
         ]);
+        if (at.why) return fail(cx, at.why);
         // A task moved into the project keeps its own folder (nothing moves): that is where its papers are.
-        home = { project, root: (root?.code === 0 && root.stdout.trim()) || project.folder, folder: (own?.code === 0 && own.stdout.trim()) || folder };
+        home = { ...at, folder: (own?.code === 0 && own.stdout.trim()) || folder };
       }
       const task = model.joinMessage(recipe, this.config, item, as, words, skill, worker, home);
       const tab = as === "lead" ? { name: model.LEAD_TAB } : {};
@@ -1650,8 +1672,8 @@ export default class AgentTasks extends View {
   }
 
   // tower-project (model.checkProjectRequest): new makes the folder (with tasks/ and .chains/) on its
-  // machine, then adds the project to the settings file, written only over the text it read (a
-  // concurrent edit makes it read again); ls lists; move labels the task's lead and moves no files.
+  // home, folder on the machine named, then each writes the settings file only over the text it read
+  // (a concurrent edit makes it read again); ls lists; move labels the task's lead and moves no files.
   async projectRequest(r, by, age) {
     this.config = await loadConfig(true);
     const c = model.checkProjectRequest(r, by, this.config, this.items ?? [], age);
@@ -1665,16 +1687,16 @@ export default class AgentTasks extends View {
         text: `${title} is ${c.project ? `in ${c.project.label}` : "in no project"} now; no files moved.` };
     }
     const p = c.project;
-    const where = p.machine ?? here();
-    const silent = p.machine ? await silentNow([`${p.machine}/x`]) : [];
+    const where = c.machine ?? here();
+    const silent = c.machine ? await silentNow([`${c.machine}/x`]) : [];
     if (silent.length) return { ok: false, why: silentWords(silent, "made") };
-    const made = await exec("sh", ["-c", model.PROJECT_MKDIR_SCRIPT, "mk", p.folder], { on: p.machine ?? null, timeout: 15000 }).catch((e) => ({ code: 1, stderr: String(e) }));
-    const path = made.code === 0 ? made.stdout.trim() : "";
-    if (!path) return { ok: false, why: `its folder could not be made in ${p.folder} on ${where}: ${model.errorWords(made).split("\n")[0]}; nothing was written` };
+    const made = await exec("sh", ["-c", model.PROJECT_MKDIR_SCRIPT, "mk", c.folder], { on: c.machine, timeout: 15000 }).catch((e) => ({ code: 1, stderr: String(e) }));
+    const path = made.code === 0 ? made.stdout.trim().split("\n")[0] : "";
+    if (!path) return { ok: false, why: `its folder could not be made in ${c.folder} on ${where}: ${model.errorWords(made).split("\n")[0]}; nothing was written` };
     const file = settingsFile ?? `${towerDir()}/config.json`;
     for (let tries = 1; ; tries++) {
       const text = await readTextFile(file).catch(() => null);
-      const next = model.addProjectText(text, p);
+      const next = c.do === "new" ? model.addProjectText(text, p) : model.projectFolderText(text, p.id, c.machine, c.folder);
       if (!next.ok) return next;
       const err = await writeTextFile(file, next.text, text).then(() => null, (e) => e ?? "refused");
       if (!err) break;
@@ -1685,7 +1707,7 @@ export default class AgentTasks extends View {
     this.config = await loadConfig();
     this.configAt = Date.now();
     setShared(CONFIG_AT, this.configAt);
-    return { ok: true, project: p.id, folder: path, text: `Made ${p.label} (${p.id}) in ${path} on ${where}.` };
+    return { ok: true, project: p.id, folder: path, text: c.do === "new" ? `Made ${p.label} (${p.id}) in ${path} on ${where}.` : `${p.label} (${p.id}) is in ${path} on ${where}.` };
   }
 
   // tower-eye: an area's Eye without a click (model.checkEyeRequest). start answers once the Eye is
@@ -1835,7 +1857,7 @@ export default class AgentTasks extends View {
     else if (request.action === "move") {
       const item = this.items?.find((i) => i.key === request.keys[0] && i.taskId);
       if (item?.lead && !item.leadGone && (request.project == null
-        || this.config.projects.some((x) => x.id === request.project && x.area === item.area && model.sameMachine(x, item)))) {
+        || this.config.projects.some((x) => x.id === request.project && x.area === item.area))) {
         this.label(cx, item.lead.address, [`task.project=${request.project ?? ""}`], "Couldn't move the task");
       }
     }
@@ -1881,8 +1903,7 @@ export default class AgentTasks extends View {
       menu: true, from: this.id, keys: items.map((i) => i.key), space, rail: narrow() || noRename, leftOnly,
       leftOf, area: this.shownArea()?.id, areas: this.config.areas,
       // Move to project: the projects of the task's area, and the one it is in.
-      projects: leftOnly || items.length !== 1 ? [] : model.areaProjects(this.config, items[0].area)
-        .filter((x) => model.sameMachine(x, items[0])).map((x) => ({ id: x.id, label: x.label })),
+      projects: leftOnly || items.length !== 1 ? [] : model.areaProjects(this.config, items[0].area).map((x) => ({ id: x.id, label: x.label })),
       project: leftOnly ? null : model.projectOf(items[0]),
     } });
   }
@@ -2148,8 +2169,8 @@ export default class AgentTasks extends View {
                 agents: this.config.agents.map((a) => ({ id: a.id, label: a.label, program: this.programFor(a) })),
               } }),
           ))
-          .when(project ? Boolean(project.machine) : Boolean(chosen.machine) && !chosen.label.includes(chosen.machine),
-            (el) => el.child(div().flex_none().pl(8).child(`· on ${project ? project.machine : chosen.machine}`)));
+          .when(Boolean(chosen.machine) && !chosen.label.includes(chosen.machine),
+            (el) => el.child(div().flex_none().pl(8).child(`· on ${chosen.machine}`)));
     return v_flex().flex_none().pl(16).pr(10).pt(2).pb(8).gap(7).border_b(1).border_color(t.border)
       .on_key_down((e, cx) => {
         if (e.key !== "escape" || props()?.overlay) return;
@@ -2339,7 +2360,7 @@ export default class AgentTasks extends View {
     const open = !this.folded.has(fold);
     const counts = model.projectCounts(b.items);
     return this.tip(h_flex().id(`at-p-${id}`).px(8).mt(first ? 0 : 10).h(24).flex_none().gap(6).items_center().text_size(11).cursor_pointer(),
-      fold, `${b.project.folder} · ${b.project.machine ?? here()}`)
+      fold, `${model.projectFolderOn(b.project, model.projectHome(b.project))} · ${model.projectHome(b.project) ?? here()}`)
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .on_mouse_down("right", (_e, cx) => {
         cx.stop_propagation();

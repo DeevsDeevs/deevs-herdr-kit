@@ -245,7 +245,8 @@ const leadRules = [
   "--label task.role=worker --name",
   "--cwd <dir> [--on <machine>] <agent command>",
   "short, lowercase, unique in the task",
-  "never a shared one such as /tmp or a home folder",
+  // A project's workers share the project's folder: the one exception, said where <dir> is.
+  "(in a project: the project's folder or one under it), never a shared one such as /tmp or a home folder",
   "never the bare name",
   "Before starting a new worker, reuse an idle worker of the task when its context fits the new work",
   "(a sub-lead) is started the same way, with",
@@ -267,7 +268,11 @@ const leadRules = [
   "(a new project has none yet; the first link saved to the project's chain makes it).",
   // Its own chain from the start, so a new lead never has to guess among the project's chains.
   "Keep your own papers (brief, notes, results) in your task's folder and save your own links in the chain named after your task id, the first right after those reads unless you are a new lead taking over: the task and what you were asked, in a line or two.",
-  "Workers start in the project's root or under it. When the work is done, save a link to the project's chain and bring the plan page up to date.",
+  // Across machines: a worker elsewhere gets the project's folder there and a spelled-out agent
+  // command; a lead away from the project's home reaches its memory only through the lines given.
+  "Workers start in the project's root or under it; on another machine in the project's folder there, with the agent command your first message names for it, an agy command's trusted folder (trustedWorkspaces) set to your --cwd (the workers' command in your environment runs only on your own machine).",
+  "When your first message says the project's memory is on another machine, read it and save links to the project's chain there only, with the lines it gives.",
+  "When the work is done, save a link to the project's chain and bring the plan page up to date.",
   "A task that outgrows a task (many pieces over weeks that should share one home and one memory): tell the person it should be a project and propose a name for it, through task.ask; never ask them to edit the settings.",
   "When the work is done, say so; leave ending the workers to the person.",
   "A new lead whose first message says the earlier lead still runs: before anything else hc send it this one message:",
@@ -311,6 +316,10 @@ const skillFile = process.env.TOWER_SKILL_FILE ?? `${process.env.HOME}/.agents/s
 if (existsSync(skillFile)) {
   const skillText = readFileSync(skillFile, "utf8");
   inOrder(skillText.slice(skillText.indexOf("## Lead"), skillText.indexOf("## Worker")).replace(/`/g, "").replace(/\s+/g, " "), "skill");
+  // The skill only (the contract's "Start workers with" line already spells the argv out): on another
+  // machine $TOWER_WORKER isn't there, and the script holds the command (model.workerScript).
+  const leadPart = skillText.slice(skillText.indexOf("## Lead"), skillText.indexOf("## Worker")).replace(/`/g, "").replace(/\s+/g, " ");
+  assert.ok(leadPart.includes('on your machine only: on another machine, the agent command it runs, spelled out, cat "$TOWER_WORKER" shows it;'), "skill: a remote worker's command");
   // Whom a worker reports to: the skill's Worker part and the mod's worker text name the same labels.
   const workerPart = skillText.slice(skillText.indexOf("## Worker"), skillText.indexOf("## Eye")).replace(/`/g, "").replace(/\s+/g, " ");
   // The lines themselves are run under dash, bash and zsh in report.test.mjs.

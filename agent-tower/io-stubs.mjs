@@ -26,7 +26,12 @@ export const exec = (cmd, args = [], opts = {}) => {
   if (cmd === "sh" && args[2] === "mk") {
     fx().made?.push([opts.on ?? null, args[3]]);
     if (fx().noMkdir) return Promise.resolve({ code: 1, stdout: "", stderr: "mkdir: Permission denied" });
-    return Promise.resolve({ code: 0, stdout: `${args[3].replace(/^~/, "/home/me")}\n`, stderr: "" });
+    // fx().down: machines whose exec times out (a link that hangs).
+    if (fx().down?.includes(opts.on)) return Promise.reject(new Error("timed out"));
+    const made = args[3].replace(/^~/, "/home/me");
+    // A project's folder (model.PROJECT_MKDIR_SCRIPT) also prints node's path and the chains script there.
+    if (args[1].includes("chain.mjs")) return Promise.resolve({ code: 0, stdout: `${made}\n/made/up/bin/node\n/home/me/.agents/skills/chains/chain.mjs\n`, stderr: "" });
+    return Promise.resolve({ code: 0, stdout: `${made}\n`, stderr: "" });
   }
   // A project task's folder (model.PROJECT_TASK_DIR_SCRIPT): <project folder>/tasks/made-up-<task id>,
   // ~ as the made-up home; none with fx().noTaskDir (a task moved into the project).
