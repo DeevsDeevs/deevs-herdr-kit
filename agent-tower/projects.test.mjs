@@ -29,7 +29,7 @@ function world(settings = SETTINGS) {
   globalThis.__fx = { files: { [CONFIG]: JSON.stringify(settings, null, 2) }, shared: {}, elements: 0, calls: 0, props: {}, execs: [], watchers: [], failFind: 0,
     active: true, runs: [], made: [], hcCalls: [],
     fixture: { terms: [], agents: [], spaces: [], machines: [{ name: "vps", state: "connected" }] },
-    layout: { id: "root", children: [{ id: "sidebar", size: { px: 320 } }, { id: "work-view", active: "main", children: [{ id: "main" }, { id: "tower-stage" }] }] } };
+    layout: { id: "root", children: [{ id: "sidebar", size: { px: 320 } }, { id: "work-view", active: "main", children: [{ id: "main" }] }] } };
   return globalThis.__fx;
 }
 async function copy() {
@@ -147,14 +147,14 @@ const lead = (address, id, labels = {}) => ({ address, state: "live", status: "i
     // Someone saves the settings between the read and the write: the first write is refused.
     if (p === CONFIG && !edited) {
       edited = true;
-      fx.files[CONFIG] = JSON.stringify({ ...JSON.parse(fx.files[CONFIG]), doneSignal: "line" });
+      fx.files[CONFIG] = JSON.stringify({ ...JSON.parse(fx.files[CONFIG]), perf: true });
     }
   };
   const a = await ask({ projects: { do: "new", id: "north-field", label: "North field" } });
   assert.ok(a.ok, JSON.stringify(a));
   assert.deepEqual(fx.made, [[null, "~/projects/north-field"]]);
   const written = JSON.parse(fx.files[CONFIG]);
-  assert.equal(written.doneSignal, "line", "the edit made meanwhile is kept");
+  assert.equal(written.perf, true, "the edit made meanwhile is kept");
   assert.deepEqual(written.recipes, SETTINGS.recipes, "other keys kept");
   // Home this computer, its folder the default: nothing but the names.
   assert.deepEqual(written.projects, [{ id: "north-field", label: "North field", area: "personal" }]);

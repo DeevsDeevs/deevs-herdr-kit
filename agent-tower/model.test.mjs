@@ -343,22 +343,21 @@ assert.deepEqual(model.withEnv({ TOWER_TASK: "x1", NONE: null, TOWER_WORKER: "cl
   ["env", "TOWER_TASK=x1", "TOWER_WORKER=claude --model sonnet", "claude", "--model", "opus"]);
 assert.equal(model.shellQuote(["claude", "--append", "it's a test", ""]), "claude --append 'it'\\''s a test' ''");
 
-// The Eye: one per area (tower.eye=1, tower.area=<id>), the newest live one; an old Eye for all
-// areas (no tower.area) serves every area without its own; no Eye is ever a task.
+// The Eye: one per area (tower.eye=1, tower.area=<id>), the newest live one; an old Eye without an
+// area (from before Eyes were per area) is no area's; no Eye is ever a task.
 const eyes = [
   term("e1", "s1", { created_ms: 1, labels: { "tower.eye": "1" } }),
   term("e2", "s1", { created_ms: 5, labels: { "tower.eye": "1" } }),
   term("e3", "s1", { created_ms: 9, state: "ended", labels: { "tower.eye": "1" } }),
 ];
-assert.equal(model.findEye(eyes).address, "e2", "newest live one");
+assert.equal(model.findEye(eyes), null, "no area asked: none");
 assert.equal(model.findEye(terms), null);
 const areaEyes = [...eyes, term("w1", "s1", { created_ms: 3, labels: { "tower.eye": "1", "tower.area": "work" } }),
   term("w2", "s1", { created_ms: 2, labels: { "tower.eye": "1", "tower.area": "work" } })];
 assert.equal(model.findEye(areaEyes, "work").address, "w1", "the area's own, newest");
-assert.equal(model.findEye(areaEyes, "personal").address, "e2", "the old one serves an area without its own");
+assert.equal(model.findEye(areaEyes, "personal"), null, "an old one without an area serves none");
 const noEyeCfg = model.parseConfig({ areas: [{ id: "work", label: "Work", eye: false }, { id: "personal", label: "Personal" }] }).config;
 assert.equal(model.findEye(areaEyes, "work", noEyeCfg), null, "eye: false, no Eye at all");
-assert.equal(model.findEye(areaEyes, "personal", noEyeCfg).address, "e2");
 const eyeItems = model.taskModel({ terms: areaEyes, listed: new Map(), spaces: [], config: def, changes: new Map(), now: NOW }).all;
 assert.equal(eyeItems.length, 0, "no Eye is a task, whichever area");
 assert.deepEqual([...model.eyeNeeds([term("w3", "s1", { created_ms: 9, status: "blocked", report: { kind: "question" }, labels: { "tower.eye": "1", "tower.area": "work" } })],
@@ -421,7 +420,7 @@ assert.ok(model.mayAct(null, "a", NOW));
 assert.ok(model.mayAct({ id: "a", at: NOW - 1000 }, "a", NOW));
 assert.ok(!model.mayAct({ id: "b", at: NOW - 1000 }, "a", NOW), "another copy holds it");
 assert.ok(model.mayAct({ id: "b", at: NOW - 50e3 }, "a", NOW), "nobody renewed it for 45 s: free");
-// The lease keeper (inbox and recorder): a compare-and-swap file, one write at a time per copy.
+// The lease keeper (the inbox's): a compare-and-swap file, one write at a time per copy.
 {
   const files = {};
   let clock = NOW;
@@ -468,17 +467,6 @@ assert.ok(model.mayAct({ id: "b", at: NOW - 50e3 }, "a", NOW), "nobody renewed i
     assert.equal(await counted.take(), true);
   }
   assert.equal(reads, 0, "renewals read nothing");
-  // Another copy's last renewal, as read: a takeover's sign of life.
-  files["/o"] = JSON.stringify({ id: "gone", at: clock - 30e3 });
-  const next = model.leaseKeeper({ path: "/o", id: "new", read, write, now: () => clock, ms: model.REC_LEASE_MS });
-  assert.equal(await next.take(), false);
-  assert.equal(next.otherAt(), clock - 30e3);
-  clock += 20e3;
-  assert.equal(await next.take(), true, "free after REC_LEASE_MS");
-  const rec = { ...model.newRecord(), beat: clock - 3600e3 };
-  model.recordStart(rec, clock, next.otherAt());
-  assert.deepEqual(rec.gaps, [], "alive until 50 s ago: no Herdr gap, though the beat is an hour old");
-  model.recordStart({ ...rec, beat: clock - 3600e3, gaps: [] }, clock, 0).gaps.length === 1 || assert.fail("without it, the hour is a gap");
   await b.release();
   assert.ok(!b.held() && files["/l"] === "null");
   assert.equal(await a.take(), true, "released: the next copy takes it at once");
@@ -648,7 +636,6 @@ assert.deepEqual([calm.activeTree.length, calm.quiet.length], [0, 6]);
 
 assert.equal(model.quietWords(one.quiet), "4 idle");
 assert.equal(model.agentCount(one), 7, "the lead and six live workers run agents");
-assert.equal(model.workingCount(one), 1, "one of them works now");
 // As drawn: a sub-lead's quiet workers fold under the sub-lead; one quiet row is just listed.
 const drawn = (open) => model.displayRows(one, (k) => open.includes(k)).map((r) => (r.fold ? `fold:${r.rows.length}:${r.lines.join(".")}` : `${r.t.address}:${r.lines.join(".")}`));
 assert.deepEqual(drawn([]), ["vps/t5:├", "vps/t6:│.├", "fold:3:│.└", "r2:└"]);
@@ -689,236 +676,20 @@ assert.deepEqual(model.searchItems([one], "nothing-like-it"), []);
 const tmConfig = { areas: [{ id: "work", label: "Work", machines: ["vps"] }, { id: "personal", label: "Personal", default: true }], recipes: [] };
 const tmTerms = [...pinTerms, term("e1", "s3", { labels: { "tower.eye": "1" } })];
 const tm = model.taskModel({ terms: tmTerms, listed: new Map(), spaces, config: tmConfig, changes: new Map([["q1", { at: NOW - 40 * H }], ["q2", { at: NOW - H }]]), now: NOW, eye: tmTerms[2] });
-assert.deepEqual(tm.areas, [{ id: "work", label: "Work", home: "vps", todo: false }, { id: "personal", label: "Personal", home: null, todo: false }]);
+assert.deepEqual(tm.areas, [{ id: "work", label: "Work", home: "vps" }, { id: "personal", label: "Personal", home: null }]);
 assert.deepEqual(tm.items.map((i) => [i.key, i.area, i.group, i.state, i.word]), [["task:pn", "personal", "pinned", "earlier", "idle"], ["task:nd", "personal", "needs", "needs", "blocked"]]);
 assert.deepEqual(tm.items[1].need, { by: "q2", kind: "Waiting on you", text: null });
 assert.deepEqual(tm.titles, null, "no task titles to learn");
 assert.equal(model.itemArea(tmConfig, { machine: "vps", taskArea: null }), "work");
 
-// A pin made in a view (no space) holds through space changes; a list pin still drops.
+// A pin with no space (going into a task) holds through space changes; a list click's pin still drops.
 assert.equal(model.nextSelection({ items, selectedKey: null, pin: { key: "task:x1", space: null }, focus: null, lastFocus: null, shown: "s2", lastShown: "s1" }).key, "task:x1");
 assert.equal(model.nextSelection({ items, selectedKey: null, pin: { key: "task:x1", space: "s1" }, focus: null, lastFocus: null, shown: "s2", lastShown: "s1" }).pin, null);
-
-// The recorder: lanes once, a change per word or turn, ended when finished or missed, machine
-// gaps open and close, a Herdr gap after a long silence, looks, pruning, merging, screens.
-{
-  const T0 = NOW - 10 * 60e3;
-  const rec = model.recordStart({ ...model.newRecord(), beat: T0 - 10 * 60e3 }, T0);
-  assert.deepEqual(rec.gaps, [{ m: "herdr", from: T0 - 10 * 60e3, to: T0 }]);
-  const lead = term("r1", "s1", { status: "working", turn: 1, status_ms: T0 - 5e3, labels: { "task.id": "rx", "task.role": "lead", "task.title": "Rec" } });
-  const wk = term("vps/t2", undefined, { parent: "r1", status: "blocked", turn: 1, report: { msg: "Which one?" }, labels: { "task.id": "rx", "task.role": "worker" } });
-  const all1 = model.taskModel({ terms: [lead, wk], listed: new Map(), spaces, config: tmConfig, changes: new Map(), now: T0 }).all;
-  const down = [{ name: null, reachable: true }, { name: "vps", reachable: false, since: T0 - 1e3 }];
-  const r1 = model.recordStep(rec, { terms: [lead, wk], all: all1, now: T0, reach: down, look: "r1" });
-  assert.equal(r1.dirty, true);
-  assert.deepEqual(Object.keys(rec.lanes).sort(), ["r1", "vps/t2"]);
-  assert.deepEqual([rec.lanes["vps/t2"].task, rec.lanes["vps/t2"].taskTitle, rec.lanes["vps/t2"].role, rec.lanes["vps/t2"].machine], ["task:rx", "Rec", "worker", "vps"]);
-  assert.deepEqual(rec.events.map((e) => [e.a, e.s, e.at, e.msg]), [["r1", "working", T0 - 5e3, null], ["vps/t2", "blocked", T0, "Which one?"]], "local time from status_ms, remote time ours");
-  assert.deepEqual(r1.toRead, [{ a: "vps/t2", at: T0 }], "first seen: only an ask's screen");
-  {
-    const fresh = model.newRecord();
-    const idle = term("q1", "s1", { status: "idle", turn: 2, labels: { "task.id": "rq", "task.role": "lead" } });
-    const allQ = model.taskModel({ terms: [idle], listed: new Map(), spaces, config: tmConfig, changes: new Map(), now: T0 }).all;
-    assert.deepEqual(model.recordStep(fresh, { terms: [idle], all: allQ, now: T0, look: undefined }).toRead, [], "no screen for an idle agent seen at a start");
-    const working = { ...idle, status: "working", turn: 3 };
-    model.recordStep(fresh, { terms: [working], all: allQ, now: T0 + 1, look: undefined });
-    const back = { ...idle, turn: 3 };
-    assert.deepEqual(model.recordStep(fresh, { terms: [back], all: allQ, now: T0 + 2, look: undefined }).toRead.map((x) => x.a), ["q1"], "a change to idle is read");
-    // The last-event cache follows each push, and a new events array (prune, merge) starts it again.
-    assert.equal(model.recordStep(fresh, { terms: [back], all: allQ, now: T0 + 3, look: undefined }).dirty, false, "no change, no event");
-    fresh.events = fresh.events.slice();
-    assert.equal(model.recordStep(fresh, { terms: [back], all: allQ, now: T0 + 4, look: undefined }).dirty, false, "a copied array is read afresh");
-    fresh.events.push({ a: "q1", s: "working", turn: 4, at: T0 + 5, msg: null });
-    assert.equal(model.recordStep(fresh, { terms: [back], all: allQ, now: T0 + 6, look: undefined }).dirty, true, "an event added from outside is seen");
-    // Out of order (a remote time behind a local one): sorted.
-    const late = model.newRecord();
-    late.events.push({ a: "z", s: "idle", turn: 1, at: T0 + 100, msg: null });
-    model.recordStep(late, { terms: [{ ...idle, address: "q2", status: "working", status_ms: T0 + 50 }], all: [{ key: "agent:q2", lead: { ...idle, address: "q2" }, live: [] }], now: T0 + 200, look: undefined });
-    assert.deepEqual(late.events.map((e) => e.at), [...late.events.map((e) => e.at)].sort((x, y) => x - y));
-  }
-  assert.deepEqual(rec.gaps.at(-1), { m: "vps", from: T0 - 1e3, to: null });
-  assert.deepEqual(model.recordStep(rec, { terms: [lead, wk], all: all1, now: T0 + 1e3, reach: down, look: "r1" }).dirty, false, "nothing new");
-  const up = [{ name: null, reachable: true }, { name: "vps", reachable: true }];
-  const ended = { ...lead, state: "finished", finished_ms: T0 + 2e3 };
-  // vps answers and shows another terminal, so a missing one there is gone.
-  model.recordStep(rec, { terms: [ended, term("vps/t9", "s9", { program: zsh, status: undefined })], all: [], now: T0 + 3e3, reach: up, look: null });
-  assert.deepEqual(rec.events.slice(-2).map((e) => [e.a, e.s, e.at]), [["r1", "ended", T0 + 2e3], ["vps/t2", "ended", T0 + 3e3]], "finished, and missed on a machine that answers");
-  assert.deepEqual(rec.gaps.at(-1).to, T0 + 3e3);
-  assert.deepEqual(rec.looks.map((l) => l.a), ["r1", null]);
-  const merged = model.mergeRecords({ beat: 1, lanes: { x: { task: "t" } }, events: [{ a: "x", s: "idle", at: 5 }], looks: [], gaps: [{ m: "vps", from: T0 - 1e3, to: null }] }, rec);
-  assert.ok(merged.lanes.x && merged.events[0].a === "x" && merged.gaps.find((g) => g.m === "vps").to === T0 + 3e3);
-  const old = { ...model.newRecord(), lanes: { o: { created: 0 } }, events: [{ a: "o", s: "idle", at: 1 }, { a: "o", s: "done", at: 2 }, { a: "o", s: "working", at: NOW }] };
-  assert.deepEqual(model.pruneRecord(old, NOW).events.map((e) => e.at), [2, NOW], "the last event before the cut stays");
-  assert.deepEqual(Object.keys(model.keepScreens({ [`a@${NOW}`]: "x", [`a@${NOW - 27 * H}`]: "y" }, NOW)), [`a@${NOW}`]);
-}
 
 // The perf log's switch: off by default, a boolean or named.
 assert.equal(model.parseConfig({}).config.perf, false);
 assert.equal(model.parseConfig({ perf: true }).config.perf, true);
 assert.deepEqual(model.parseConfig({ perf: "yes" }).bad, ["perf"]);
-
-// The long past: events.json past 2 days moves into one file per task, thinned with age.
-{
-  const D = 86400e3;
-  const C = NOW - 40 * D;
-  const rec = model.newRecord();
-  rec.lanes["mac/t12"] = { task: "task:k7", taskId: "k7", taskTitle: "Ledger export rewrite", area: "Work", role: "lead", name: "lead", machine: "mac", created: C };
-  rec.lanes["t13"] = { task: "task:k7", taskId: "k7", taskTitle: "Ledger export rewrite", area: "Work", role: "worker", name: "k7-csv", machine: null, created: C + D };
-  rec.lanes["t40"] = { task: "agent:t40", role: "lead", eye: true, created: C };
-  // Every 6 hours for 40 days: working, then an ask or a Done now and then, then idle.
-  for (let at = C, i = 0; at < NOW - H; at += 6 * H, i++) {
-    rec.events.push({ a: "mac/t12", s: "working", turn: i, at, msg: null });
-    if (i % 5 === 0) rec.events.push({ a: "mac/t12", s: "blocked", turn: i, at: at + H, msg: `Keep the old columns, case ${i}? ${"z".repeat(150)}` });
-    if (i % 7 === 0) rec.events.push({ a: "mac/t12", s: "done", turn: i, at: at + H + 60e3, msg: `Part ${i} done. ${"z".repeat(150)}` });
-    rec.events.push({ a: "mac/t12", s: "idle", turn: i, at: at + 2 * H, msg: null });
-    if (at > C + D) rec.events.push({ a: "t13", s: i % 2 ? "working" : "done", turn: i, at: at + 3 * H, msg: null });
-    rec.events.push({ a: "t40", s: "working", turn: i, at, msg: null });
-    rec.looks.push({ a: "mac/t12", at: at + 10e3 }, { a: "mac/t12", at: at + 20e3 });
-  }
-  rec.events.sort((x, y) => x.at - y.at);
-  rec.gaps.push({ m: "herdr", from: NOW - 20 * D, to: NOW - 19 * D }, { m: "vps", from: NOW - D, to: null });
-  const asksIn = rec.events.filter((e) => e.a === "mac/t12" && e.s === "blocked" && e.at < NOW - 2 * D).length;
-  const part = model.takeOlder(rec, NOW);
-  assert.equal(part.cut, NOW - 2 * D);
-  assert.deepEqual(part.tasks.map((t) => t.key), ["task:k7"], "the Eye is no task");
-  assert.deepEqual(part.gaps.map((g) => g.m), ["herdr"], "closed gaps past the cut");
-  const k7 = part.tasks[0];
-  assert.deepEqual(Object.keys(k7.lanes), [`mac/t12@${C}`, `t13@${C + D}`], "lanes keyed address@created");
-  assert.ok(k7.looks.every((l) => l.a === `mac/t12@${C}` && l.at < NOW - 2 * D));
-  const file = model.addToTaskFile(null, k7);
-  const again = model.addToTaskFile(structuredClone(file), k7);
-  assert.deepEqual(again, file, "adding the same part twice changes nothing");
-  assert.equal(file.task, "task:k7");
-  assert.equal(file.title, "Ledger export rewrite");
-  assert.equal(model.taskFileName("task:k7"), "tasks/task%3Ak7.json");
-  model.thinTaskFile(file, NOW);
-  const lead = file.lanes[`mac/t12@${C}`];
-  assert.ok(lead.thinTo >= NOW - 7 * D - 6 * H && lead.events.every((e) => e.at >= lead.thinTo), "raw from thinTo on, never both");
-  assert.equal(lead.asks.length + lead.events.filter((e) => e.s === "blocked").length, asksIn, "every ask kept");
-  assert.ok(lead.asks.every(([a, b]) => b > a), "each ask with its end");
-  const old = (sec) => C + sec * 1000 < NOW - 30 * D;
-  assert.ok(lead.asks.every(([a, , m]) => m.length <= (old(a) ? 60 : 120)), "messages cut by age");
-  assert.ok(lead.done.length > 0 && file.lanes[`t13@${C + D}`].done.length === 0, "Dones only for the lead");
-  assert.ok(lead.w.every(([a, b], i) => b > a && (i === 0 || a - lead.w[i - 1][1] >= (old(a) ? 3600 : 600))), "stretches merged by the form's gap");
-  assert.ok(file.looks.filter((l) => l.at < NOW - 7 * D).length <= Math.ceil(33 * 24 / 6), "old looks: one an hour");
-  const entry = model.indexEntry(file, 1234, NOW);
-  assert.deepEqual([entry.file, entry.agents, entry.endedLanes, entry.bytes, entry.ended], ["tasks/task%3Ak7.json", 2, [], 1234, null]);
-  // Timeline's rebuilt pasts: a lane's own, and an agent hc forgot as a lane of its own.
-  const fillMade = {
-    [`mac/t12@${C}`]: { at: NOW, covers: C, turns: [{ start: C, end: C + H, ended: "answer", asks: [] }] },
-    "transcript:claude:5f2c": { at: NOW, task: "k7", name: "k7-fix", first: C - D, last: C - D + H, covers: C - D, turns: [] },
-    "transcript:pi:9a1b": { at: NOW, task: "q2", first: 1, last: 2, turns: [] },
-  };
-  const filled = model.addRebuilt(structuredClone(file), fillMade);
-  assert.deepEqual(filled.lanes[`mac/t12@${C}`].rebuilt, { covers: C, turns: fillMade[`mac/t12@${C}`].turns });
-  const forgot = filled.lanes["transcript:claude:5f2c"];
-  assert.deepEqual([forgot.a, forgot.name, forgot.created, forgot.ended, forgot.thinTo], [null, "k7-fix", C - D, C - D + H, C - D + H]);
-  assert.ok(!filled.lanes["transcript:pi:9a1b"], "another task's transcript stays out");
-  assert.equal(filled.from, C - D);
-  const filledEntry = model.indexEntry(filled, 1, NOW);
-  assert.ok(filledEntry.agents === 3 && filledEntry.endedLanes.includes("transcript:claude:5f2c"));
-  assert.deepEqual([...model.rebuiltTasks(fillMade, rec, { tasks: { "task:k7": { thinned: NOW - H } } })], ["task:k7"]);
-  assert.deepEqual([...model.rebuiltTasks(fillMade, rec, { tasks: { "task:k7": { thinned: NOW } } })], [], "already written");
-  assert.deepEqual([...model.rebuiltTasks(fillMade, rec, { at: NOW, tasks: { "task:k7": {} } })], [], "no time of its own: the index's");
-  assert.deepEqual(model.thinDue({ at: NOW - H, tasks: { x: { from: NOW - 20 * D } } }, NOW), [], "no time of its own: the index's");
-  // Ends: the row left the list; lives again when it comes back.
-  const index = { ...model.newIndex(), tasks: { "task:k7": entry, "task:q2": { ...entry, ended: NOW - 100 * D } } };
-  assert.deepEqual(model.settleEnds(index, new Set(["task:q2"]), NOW), ["task:k7", "task:q2"]);
-  assert.deepEqual([index.tasks["task:k7"].ended, index.tasks["task:q2"].ended], [NOW, null]);
-  // Thinning: a few files a pass, only those due and holding something over 7 days old.
-  const due = { tasks: {
-    a: { thinned: NOW - 2 * D, from: NOW - 20 * D }, b: { thinned: NOW - 3 * D, from: NOW - 9 * D },
-    c: { thinned: NOW - H, from: NOW - 20 * D }, d: { thinned: NOW - 5 * D, from: NOW - 3 * D } } };
-  assert.deepEqual(model.thinDue(due, NOW), ["b", "a"], "longest since the last first; none thinned within a day or all younger than 7 days");
-  assert.deepEqual(model.thinDue(due, NOW, 1), ["b"]);
-  due.tasks.b.thinned = NOW;
-  assert.deepEqual(model.thinDue(due, NOW), ["a"], "a thinned file is not due again");
-  assert.equal(model.taskSummary({ ...file, ended: NOW - 5 * D }).to, NOW - 5 * D, "a folded task ends when the index says, not at its last moved event");
-  const sum = model.taskSummary(file);
-  assert.equal(sum.asks, asksIn);
-  assert.ok(sum.workMs > 0 && sum.longestAskMs === H && sum.agents === 2 && sum.title === "Ledger export rewrite");
-  const ended = { v: 1, tasks: { a: { to: NOW - 400 * D }, b: { to: NOW - 10 * D } } };
-  assert.deepEqual(Object.keys(model.pruneEnded(ended, NOW).tasks), ["b"], "a year in ended.json at most");
-  index.tasks["task:k7"].ended = NOW - D;
-  assert.deepEqual(model.budgetSteps(index).map((x) => x.step), ["looks", "looks", "fold", "coarsen"], "looks, then the ended oldest first, then live ones");
-  // events.json then keeps 2 days, and never what has not moved yet.
-  rec.moved = part.cut;
-  model.pruneRecord(rec, NOW);
-  const byA = new Map();
-  for (const e of rec.events) if (e.at < NOW - 2 * D) byA.set(e.a, (byA.get(e.a) ?? 0) + 1);
-  assert.ok([...byA.values()].every((n) => n === 1), "only each agent's state at the cut");
-  const unmoved = { ...model.newRecord(), events: [{ a: "x", s: "idle", at: NOW - 5 * D }, { a: "x", s: "working", at: NOW - 4 * D }, { a: "x", s: "idle", at: NOW }] };
-  assert.equal(model.pruneRecord(unmoved, NOW).events.length, 3, "nothing moved yet: 7 days");
-  assert.ok(model.mergeRecords({ ...model.newRecord(), moved: 5 }, model.newRecord()).moved === 5);
-  // A task file over 900 KiB: coarser, oldest third first, every ask kept.
-  const huge = structuredClone(file);
-  const big = huge.lanes[`mac/t12@${C}`];
-  big.events = [];
-  for (let at = NOW - 6 * D, i = 0; at < NOW - 2 * D; at += 15e3, i++) big.events.push({ s: i % 50 ? (i % 2 ? "working" : "idle") : "blocked", turn: i, at, msg: i % 50 ? null : "Which?" });
-  huge.until = NOW - 2 * D;
-  const asksBefore = big.asks.length + big.events.filter((e) => e.s === "blocked").length;
-  assert.ok(model.utf8Bytes(JSON.stringify(huge)) > model.REC_FILE_MAX);
-  assert.ok(model.fitTaskFile(huge, NOW) > 0);
-  assert.ok(model.utf8Bytes(JSON.stringify(huge)) <= model.REC_FILE_MAX);
-  assert.equal(big.asks.length + big.events.filter((e) => e.s === "blocked").length, asksBefore, "asks survive the 900 KiB rule");
-}
-
-// The 1 MiB guard: made-up recorder files past Herdr's limit come back under it, asks and Dones kept.
-{
-  const MiB = model.FILE_LIMIT;
-  assert.equal(model.utf8Bytes("a─é"), 1 + 3 + 2);
-  assert.equal(model.utf8Bytes("plain"), 5);
-  assert.ok(model.fitsBytes("a".repeat(300), 900) && !model.fitsBytes("─".repeat(301), 900) && model.fitsBytes("a".repeat(800), 900));
-  // A screen's measured size is kept per key and measured again when its text differs.
-  const k = `vps/t7@${NOW}`;
-  assert.ok(k in model.keepScreens({ [k]: "a".repeat(100) }, NOW));
-  assert.ok(!(k in model.keepScreens({ [k]: "─".repeat(250000) }, NOW)), "the same key with a new text is measured again (750 KB > 600 KB)");
-  assert.ok(k in model.keepScreens({ [k]: "b".repeat(100) }, NOW));
-  assert.ok(!(k in model.keepScreens({ [k]: "─".repeat(250000) }, NOW)) && k in model.keepScreens({ [k]: "c".repeat(250000) }, NOW), "same length, other bytes: measured again");
-  // A busy week: 40 agents, working and idle every few minutes, an ask and a Done now and then.
-  const big = model.newRecord();
-  for (let n = 0; n < 40; n++) big.lanes[`vps/t${n}`] = { task: `task:job${n % 6}`, role: n % 6 ? "worker" : "lead", name: `agent-${n}`, machine: "vps", created: NOW - 7 * 24 * H };
-  let at = NOW - 7 * 24 * H;
-  for (let i = 0; i < 14000; i++) {
-    const a = `vps/t${i % 40}`;
-    const s = i % 97 === 0 ? "blocked" : i % 89 === 0 ? "done" : i % 2 ? "working" : "idle";
-    big.events.push({ a, s, turn: i, at: (at += 40e3), msg: s === "blocked" || s === "done" ? `Which way for part ${i}? ${"x".repeat(200)}` : null });
-    if (i % 3 === 0) big.looks.push({ a, at });
-  }
-  assert.ok(model.utf8Bytes(JSON.stringify(big)) > MiB, "the made-up file is over the limit");
-  const asks = big.events.filter((e) => e.s === "blocked" || e.s === "done").map((e) => `${e.a}|${e.at}`);
-  const lastOf = new Map(big.events.map((e) => [e.a, e]));
-  const gone = model.fitRecord(big);
-  assert.ok(gone > 0);
-  assert.ok(model.utf8Bytes(JSON.stringify(big)) <= model.REC_FILE_MAX, "under the guard");
-  assert.deepEqual(big.events.filter((e) => e.s === "blocked" || e.s === "done").map((e) => `${e.a}|${e.at}`), asks, "every ask and Done stays");
-  for (const [a, e] of lastOf) assert.ok(big.events.at(-1) === e || big.events.filter((x) => x.a === a).at(-1) === e, "each agent's last event stays");
-  assert.equal(big.looks.length, 0, "looks go first");
-  assert.equal(model.fitRecord(big), 0, "a second pass has nothing to do");
-  // Even all asks cannot hold it: the oldest go, never a failed write.
-  const asksOnly = { ...model.newRecord(), events: Array.from({ length: 9000 }, (_, i) => ({ a: "w", s: "blocked", turn: i, at: i, msg: "é".repeat(300) })) };
-  model.fitRecord(asksOnly);
-  assert.ok(model.utf8Bytes(JSON.stringify(asksOnly)) <= model.REC_FILE_MAX && asksOnly.events.at(-1).turn === 8999);
-  // Screens measured as written: box drawing is 3 bytes a character, and JSON escapes a terminal's
-  // control characters. A string-length cap would keep about 1.9 MB of these; idle ones go first.
-  const rec = { ...model.newRecord(), events: [] };
-  const screens = {};
-  for (let i = 0; i < 300; i++) {
-    const t = NOW - (300 - i) * 60e3;
-    screens[`vps/t1@${t}`] = `\u001b[2m${"─".repeat(1400)}\u001b[0m`;
-    rec.events.push({ a: "vps/t1", s: i % 2 ? "idle" : "blocked", at: t });
-  }
-  const kept = model.keepScreens(screens, NOW, rec);
-  assert.ok(model.utf8Bytes(JSON.stringify(kept)) <= model.SCREENS_MAX_BYTES, "the cap is in bytes");
-  const idleKept = Object.keys(kept).filter((k) => rec.events.find((e) => `${e.a}@${e.at}` === k).s === "idle");
-  assert.equal(idleKept.length, 0, "idle screens went before any ask's");
-  assert.ok(Object.keys(kept).includes(`vps/t1@${NOW - 60e3 * 2}`), "the newest ask's screen stays");
-  // backfill.json: the entries read longest ago go first.
-  const fill = Object.fromEntries(Array.from({ length: 700 }, (_, i) => [`vps/t${i}@0`, { at: i, turns: Array.from({ length: 40 }, () => ({ start: 1, end: 2, ended: "done", asks: [] })) }]));
-  assert.ok(model.utf8Bytes(JSON.stringify(fill)) > MiB);
-  const fit = model.fitBackfill(fill);
-  assert.ok(model.utf8Bytes(JSON.stringify(fit)) <= model.REC_FILE_MAX && !("vps/t0@0" in fit) && "vps/t699@0" in fit);
-}
 
 // An Eye's space never shows as a shell row, even while its Eye runs no agent.
 {
@@ -928,7 +699,7 @@ assert.deepEqual(model.parseConfig({ perf: "yes" }).bad, ["perf"]);
   assert.deepEqual(model.shellSpaces(sp, [eyeShell, plain]).map((s) => s.id), ["se2"]);
 }
 
-// A member labelled task.role=shell (tower-adopt's plain shell in a task's space) gets no row.
+// A member labelled task.role=shell (a plain shell in a task's space, as Make a task labels it) gets no row.
 {
   const lead = term("sh1", "s1", { status: "working", labels: { "task.id": "shx", "task.role": "lead" } });
   const shell = term("sh2", "s1", { program: zsh, status: undefined, parent: "sh1", labels: { "task.id": "shx", "task.role": "shell" } });
@@ -974,42 +745,20 @@ assert.deepEqual(model.parseConfig({ perf: "yes" }).bad, ["perf"]);
   assert.equal(model.spaceOf({ address: "t4", labels: { "herdr.space": "s9" } }, [...sp]), sp[2], "a new spaces read is indexed anew");
 }
 
-// use.md: switches counted per target, keys apart; time only while active, cut at a quit.
-{
-  const at = (min) => new Date(NOW + min * 60000).toISOString();
-  const log = [
-    { at: at(0), what: "start" }, { at: at(0), what: "active", to: true },
-    { at: at(10), what: "view", from: "list", to: "board", how: "click" },
-    { at: at(20), what: "active", to: false }, { at: at(50), what: "active", to: true },
-    { at: at(55), what: "view", from: "board", to: "timeline", how: "key" },
-    { at: at(60), what: "beat" }, { at: at(500), what: "start" },
-    { at: at(500), what: "rowMark", from: "state", to: "agents", how: "menu" },
-  ].map((l) => JSON.stringify(l)).join("\n") + "\nnot json\n";
-  const md = model.useSummary(log, NOW + 501 * 60000);
-  assert.ok(md.includes("(3 switches)"), md);
-  assert.ok(md.includes("| board | 1 | 0 |") && md.includes("about 15 min"), "board: 10 min active, then 5 after coming back");
-  assert.ok(md.includes("| timeline | 1 | 1 |") && md.includes("| timeline | 1 | 1 | " + at(55).slice(0, 16).replace("T", " ") + " | about 5 min |"), "timeline stops at the last line before the quit");
-  assert.ok(md.includes("list about 10 min"), "the list before any switch");
-  assert.ok(md.includes("## Left of a task"));
-}
-
-// One order and one set of wait words for every view.
+// One order and one set of wait words for the list and the panel.
 assert.deepEqual(model.GROUPS.map((g) => g.id), ["pinned", "needs", "done", "working", "idle", "earlier"]);
 assert.equal(model.waitWords({ report: { kind: "permission" } }), "Needs permission");
 assert.equal(model.waitWords({ status: "error" }), "Stopped with an error");
 
-// M4: an area may name its window's layout, its views and its recipe buttons; a wrong shape falls back.
+// An area may name its window's layout; older keys (views, buttons) and a done signal are ignored, so a
+// settings file that still has them starts as before.
 {
   const areas = [{ id: "investing", label: "Investing", layout: "tower-investing", views: ["list", "timeline", "watchlist"], buttons: ["research"] }];
   assert.deepEqual(model.parseConfig({ areas }).config.areas, areas);
-  assert.deepEqual(model.parseConfig({ areas: [{ ...areas[0], views: "timeline" }] }).bad, ["areas"]);
-  const at = (min) => new Date(NOW + min * 60000).toISOString();
-  const md = model.useSummary([
-    { at: at(0), what: "start" }, { at: at(0), what: "active", to: true },
-    { at: at(1), what: "area", from: "work", to: "investing", how: "key" }, { at: at(21), what: "area", from: "investing", to: "work", how: "click" },
-    { at: at(26), what: "beat" },
-  ].map((l) => JSON.stringify(l)).join("\n"), NOW + 30 * 60000);
-  assert.ok(md.includes("## Areas") && md.includes("| investing | 1 | 1 |") && md.includes("about 20 min") && md.includes("| work | 1 | 0 |"), md);
+  assert.deepEqual(model.parseConfig({ areas: [{ ...areas[0], views: "timeline" }] }).bad, []);
+  assert.deepEqual(model.parseConfig({ areas: [{ ...areas[0], layout: 3 }] }).bad, ["areas"]);
+  const old = model.parseConfig({ doneSignal: "pulse" });
+  assert.deepEqual([old.bad, "doneSignal" in old.config], [[], false]);
 }
 
 // An old recipe's argv overrides its lead: those recipes are named for a toast.
@@ -1028,14 +777,6 @@ assert.equal(model.eyeWaiting({ ...askingEye, status: "working" }, new Map()), f
   const it = model.workItems([shellLead], new Map(), spaces)[0];
   assert.equal(model.noAgent(it, NOW, new Map([["l1", { word: null, at: NOW - 60e3 }]])), false, "never reported: still starting");
   assert.equal(model.noAgent(it, NOW, new Map([["l1", { word: null, at: NOW - 60e3, had: true }]])), true, "reported, then gone");
-}
-
-// An Eye's lane says so (Timeline leaves Eyes out, even ended ones).
-{
-  const rec = model.newRecord();
-  const eye = term("e9", "s1", { status: "idle", labels: { "tower.eye": "1" } });
-  model.recordStep(rec, { terms: [eye], all: model.workItems([eye], new Map(), spaces), now: NOW });
-  assert.equal(rec.lanes.e9.eye, true);
 }
 
 // Done and idle workers fold apart under their parent (rule 4).

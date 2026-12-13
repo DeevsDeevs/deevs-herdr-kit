@@ -34,13 +34,13 @@ const listed = new Map([["L", "working"], ["w", "working"], ["M", "idle"]]);
 // Each terminal changed a minute ago, so neither task is in Earlier (one line, nothing under it).
 const changes = new Map(["L", "w", "M"].map((a) => [a, { at: clock - 60e3 }]));
 const passOf = (terms) => model.taskModel({ terms, listed, spaces, config: model.DEFAULTS, changes, seen: {}, now: clock, titles: {}, reach: [], eye: null });
-// What every view and count reads from an item (everything but the terminals' own objects and the shell list).
+// What the list, its counts and the panel read from an item (everything but the terminals' own objects and the shell list).
 const plain = (i) => JSON.stringify({ ...i, shells: undefined, live: i.live.map((t) => t.address), lead: i.lead?.address, all: undefined,
   tree: i.tree.map((r) => [r.t.address, r.lines, r.status]), activeTree: i.activeTree.map((r) => [r.t.address, r.lines, r.status]),
   quiet: i.quiet.map((r) => [r.t.address, r.status]), space: i.space?.id, need: model.needOf(i), rows: model.displayRows(i, () => true).length,
-  agents: model.agentCount(i), working: model.workingCount(i), group: i.group, state: i.state, word: i.word });
+  agents: model.agentCount(i), group: i.group, state: i.state, word: i.word });
 
-// Guard: a shell without a tab changes nothing a view, a count or a word reads.
+// Guard: a shell without a tab changes nothing the list, a count or a word reads.
 {
   const tabless = passOf(world(false));
   const tabbed = passOf(world(true));
@@ -83,7 +83,7 @@ console.log("model ok");
 {
   globalThis.__fx = { files: {}, shared: {}, elements: 0, calls: 0, props: {}, execs: [], watchers: [], failFind: 0, active: true,
     fixture: { terms: world(false), agents: [...listed].map(([address, status]) => ({ address, status })), spaces, machines: [] },
-    layout: { id: "root", children: [{ id: "sidebar", size: { px: 320 } }, { id: "work-view", active: "main", children: [{ id: "main" }, { id: "tower-stage" }] }] } };
+    layout: { id: "root", children: [{ id: "sidebar", size: { px: 320 } }, { id: "work-view", active: "main", children: [{ id: "main" }] }] } };
   const fx = globalThis.__fx;
   const settle = async () => {
     for (let i = 0; i < 30; i++) await new Promise((r) => setImmediate(r));

@@ -57,7 +57,7 @@ const { default: AgentTasks } = await import("./mods/agent-tower/main.js");
 async function copy(files = {}, { hold = {}, props = {} } = {}) {
   globalThis.__fx = { files, hold, shared: {}, elements: 0, calls: 0, props, execs: [], execArgs: [], watchers: [], failFind: 0, active: true,
     fixture: { terms: [term("t1")], agents: [], spaces: [], machines: [] },
-    layout: { id: "root", children: [{ id: "sidebar", size: { px: 320 } }, { id: "work-view", active: "main", children: [{ id: "main" }, { id: "tower-stage" }] }] } };
+    layout: { id: "root", children: [{ id: "sidebar", size: { px: 320 } }, { id: "work-view", active: "main", children: [{ id: "main" }] }] } };
   const timers = [];
   const cx = { focus_handle: () => ({ focus() {} }), notify() {}, stop_propagation() {},
     spawn(f) { Promise.resolve().then(() => f(cx)).catch(() => {}); },
@@ -272,17 +272,6 @@ const spinningTerm = { address: "x1", state: "live", get labels() { for (;;) {} 
   assert.equal(v.checkingSettings, newer);
 }
 
-// R2/R16. The recorder lease held while its record load never ended: loaded again, then recording.
-{
-  const events = `${TOWER}/timeline/events.json`;
-  const { v, tick, fx } = await copy({}, { hold: { [events]: never() } });
-  await tick(2000);
-  assert.ok(!v.holdsRecorder(), "the load hangs");
-  delete fx.hold[events];
-  await tick(70000);
-  assert.ok(v.holdsRecorder(), "a holder whose load never ended loads again");
-}
-
 // R6/R16. A start cut off before its end refuses the same words, and starts that Eye, only for a while.
 {
   const { v, cx, fx } = await copy();
@@ -302,21 +291,6 @@ const spinningTerm = { address: "x1", state: "live", get labels() { for (;;) {} 
   clock += 3 * 60000;
   assert.ok(!start(), "not for good");
   assert.ok(!v.eyeStarting("work"), "the Eye neither");
-}
-
-// R7. A recorder step cut off is taken again: its event is recorded and written.
-{
-  const { v, cx, tick } = await copy();
-  await tick(2000);
-  assert.ok(v.holdsRecorder());
-  const t = term("r7");
-  const all = [{ key: "k-r7", taskId: "k-r7", lead: t, live: [t], title: "Made-up r7" }];
-  const spinning = { ...t, get status() { for (;;) {} } };
-  assert.ok(cut(() => v.recordTick([spinning], all, clock, [], null, cx)));
-  v.recDirty = false;
-  v.recordTick([t], all, clock, [], null, cx);
-  assert.ok(v.rec.events.some((e) => e.a === "r7" && e.s === "working"), "recorded");
-  assert.ok(v.recDirty, "and to be written");
 }
 
 // R8. A change tracked by a track cut off before it was published is published by the next one.
@@ -348,122 +322,12 @@ const spinningTerm = { address: "x1", state: "live", get labels() { for (;;) {} 
   assert.ok(!keeper.held(), "a renewal stuck past the lease");
 }
 
-// A job stopped by an ordinary throw here rejects with nobody to catch it, as in Herdr: not a test failure.
-process.on("unhandledRejection", (e) => {
-  if (e?.message !== "stopped") throw e;
-});
-// Timeline: its module state is shared, so each case uses a folder of its own.
-const tl = await import("./mods/agent-tower/timeline.js");
-
-// R1. A task file load that never ended is read again once its mark lapses.
-{
-  await copy();
-  const dir = "/made/up/tl1";
-  let reads = 0;
-  const index = JSON.stringify({ tasks: { k1: { file: "tasks/k1.json", from: 0, until: clock } }, gaps: [] });
-  const read = (p) => (p.endsWith("index.json") ? Promise.resolve(index) : (reads++, never()));
-  const call = () => tl.longPast(dir, { start: 0, now: clock, long: true, read });
-  call();
-  await settle();
-  call();
-  await settle();
-  assert.equal(reads, 1);
-  clock += 3 * 60000;
-  call();
-  await settle();
-  assert.equal(reads, 2, "read again");
-}
-
-// R4. An index reload that stopped half-way (here an ordinary throw, which skips the same tail) is
-//     done again on the next reload: the loaded file is cut by the new gaps.
-{
-  const { fx } = await copy();
-  const dir = "/made/up/tl2";
-  let index = JSON.stringify({ tasks: { k2: { file: "tasks/k2.json", from: 0, until: clock } }, gaps: [] });
-  const read = (p) => Promise.resolve(p.endsWith("index.json") ? index : JSON.stringify({ lanes: {} }));
-  let prepared = 0;
-  const call = () => tl.longPast(dir, { start: 0, now: clock, long: true, read, prepare: () => prepared++ });
-  call();
-  await settle();
-  const file = call().files.k2;
-  await settle();
-  assert.ok(call().files.k2 ?? file);
-  const data = call().files.k2;
-  const lanes = data.lanes;
-  data.lanes = new Proxy({}, { ownKeys() { throw new Error("stopped"); } });
-  index = JSON.stringify({ tasks: { k2: { file: "tasks/k2.json", from: 0, until: clock } }, gaps: [{ m: "herdr", from: 1, to: 2 }] });
-  fx.shared["agent-tower.recorded"] = 1;
-  call();
-  await settle();
-  data.lanes = lanes;
-  prepared = 0;
-  fx.shared["agent-tower.recorded"] = 2;
-  call();
-  await settle();
-  assert.equal(prepared, 1, "the loaded file is cut again by the reload that follows");
-  assert.equal(call().index.gaps.length, 1);
-}
-
-// R10. Backfill entries written by a job that stopped half-way are seen by the transcripts index.
-{
-  const { fx } = await copy();
-  const dir = "/made/up/tl3";
-  fx.files["/made/up/app/mods/agent-tower-panel/read.py"] = "made-up script";
-  tl.backfill(dir, [], () => null, clock, () => null);
-  await settle();
-  const task = { lanes: [], folded: [] };
-  assert.deepEqual(tl.forgottenLanes(task, "q1", tl.fillCache()), []);
-  const good = { session: "s1", task: "q1", program: "claude", path: "/made/up/s1.jsonl", first: 100, last: 200, turns: [{ start: 100, end: 200 }] };
-  const bad = { session: "s2", task: "q1", program: "claude", path: "/made/up/s2.jsonl", first: 100, last: 200, turns: 5 };
-  fx.py = () => ({ code: 0, stdout: JSON.stringify({ now: 1000, tasks: [good, bad] }), stderr: "" });
-  tl.findForgotten(dir, { machines: [""], ids: ["q1"], now: clock, since_s: 3600, onLoad: () => null });
-  await settle();
-  fx.py = null;
-  assert.equal(tl.forgottenLanes(task, "q1", tl.fillCache()).length, 1);
-}
-
-// R5. The panel's read of screens.json that never ended is asked again after 30 s.
-{
-  await copy();
-  const { default: Panel } = await import("./mods/agent-tower-panel/main.js");
-  const screens = `${TOWER}/timeline/screens.json`;
-  let reads = 0;
-  globalThis.__fx.hold = new Proxy({}, { get: (_, k) => (k === screens ? (reads++, never()) : undefined) });
-  const p = Object.create(Panel.prototype);
-  const pcx = { spawn(f) { Promise.resolve().then(() => f(pcx)).catch(() => {}); }, notify() {} };
-  const moment = { screen: "a1@1", to: 5 };
-  p.screenOf(moment, pcx);
-  await settle();
-  p.screenOf(moment, pcx);
-  await settle();
-  assert.equal(reads, 1);
-  clock += 31000;
-  p.screenOf(moment, pcx);
-  await settle();
-  assert.equal(reads, 2, "asked again");
-}
-
-// R12. The watchlist's notes and the text they come from are kept together (an ordinary throw at the
-//      notes stands in for a cut there).
-{
-  await copy();
-  const w = await import("./mods/agent-tower/watchlist.js");
-  globalThis.__fx.files["/made/up/w/watchlist.json"] = JSON.stringify({ tickers: [] });
-  globalThis.__fx.files["/made/up/w/investing-notes.md"] = "one\n";
-  let fail = true;
-  const state = new Proxy({}, { set(o, k, v) { if (k === "notes" && fail) { fail = false; throw new Error("stopped"); } o[k] = v; return true; } });
-  const ui = { state, now: clock, towerDir: "/made/up/w", notify() {} };
-  await w.load(ui);
-  ui.now += 60000;
-  await w.load(ui);
-  assert.equal(state.notes, "one");
-}
 // R17. A cut-off render is drawn again within a quarter of a second (Herdr's banner stays until it
 //      is): every copy with a clock asks once per cut (the cut one can't be told apart) on its 250 ms
 //      tick, and at most once a second.
 {
-  // Made in this order so the copies' shared fixture ends with the list's props.
-  const s = await copy({}, { props: { stage: true } });
+  // Three copies (a list and two more, as a window would be).
+  const s = await copy();
   const a = await copy();
   const b = await copy();
   const asked = (c) => {
@@ -491,8 +355,8 @@ const tl = await import("./mods/agent-tower/timeline.js");
   assert.deepEqual([nb(), ns()], [1, 1], "each copy asks for a redraw");
   await quarter();
   assert.deepEqual([na(), nb(), ns()], [0, 0, 0], "no new cut: none");
-  // Every render cut (each next render's start counts the cut before): the stage's and the list's
-  // 250 ms ticks ask once a second, not four times.
+  // Every render cut (each next render's start counts the cut before): each copy's 250 ms tick asks
+  // once a second, not four times.
   for (const [c, n] of [[s, ns], [a, na]]) {
     clock += 1000;
     const counts = [];
@@ -535,21 +399,16 @@ const perfAll = (fx) => fx.execArgs.filter((a) => a[2] === "perf").map((a) => a[
   assert.deepEqual(draws.map((l) => [l.model > 0, l.why ?? null]), [[false, null], [true, "terminals"]], JSON.stringify(draws));
   assert.equal(draws[0].model, 0);
 }
-// F2. A cut line says which render was cut (list, stage) and how far it got.
+// F2. A cut line says which render was cut (the list) and how far it got.
 {
-  const s = await copy({ ...PERF }, { props: { stage: true } });
-  s.fx.spin = true;
-  assert.ok(cut(() => s.v.render(s.cx)));
-  s.fx.spin = false;
-  await s.fire(250);
   const l = await copy({ ...PERF });
   l.fx.spin = true;
   assert.ok(cut(() => l.v.render(l.cx)));
   l.fx.spin = false;
   await l.fire(250);
   await l.fire(30000);
-  const cuts = perfLines(l.fx).slice(-2);
-  assert.deepEqual(cuts.map((c) => [c.view, c.step]), [["stage", "reads"], ["list", "reads"]], JSON.stringify(cuts));
+  const cuts = perfLines(l.fx).slice(-1);
+  assert.deepEqual(cuts.map((c) => [c.view, c.step]), [["list", "reads"]], JSON.stringify(cuts));
 }
 // F3. The 1 s tick running more than 300 ms late writes how late; on time, nothing.
 {

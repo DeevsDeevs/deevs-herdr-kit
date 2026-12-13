@@ -51,15 +51,9 @@ export const DEFAULTS = {
   taskRoot: "~/tasks",
   // Named homes that hold several tasks, on any machines: [{id, label, area, home?, folders?}] (older: machine?, folder?).
   projects: [],
-  doneSignal: "dot",
   // The perf log (perf.js): one line per render and per command in <tower folder>/perf.jsonl.
   perf: false,
 };
-
-// How the area switch tells that something finished unseen in another area (an experiment).
-export const DONE_SIGNALS = ["dot", "pulse", "line", "off"];
-// Pulse breathes while the newest finish is younger than this.
-export const PULSE_MS = 5 * 60 * 1000;
 
 const strings = (x) => Array.isArray(x) && x.every((v) => typeof v === "string");
 // A project's id: a folder name, a label value and a chain name (letters, digits, ".", "_", "-");
@@ -81,10 +75,8 @@ const ROLE_OK = {
 const VALID = {
   areas: (v) => Array.isArray(v) && v.length > 0
     && v.every((a) => typeof a?.id === "string" && typeof a.label === "string" && (a.machines === undefined || strings(a.machines))
-      // M4: an area's own window (a layout name), the views it offers (first: where it opens),
-      // the recipes its window shows as buttons.
+      // An area's own window (a layout name). Older keys (views, buttons) are ignored.
       && (a.layout === undefined || typeof a.layout === "string")
-      && (a.views === undefined || strings(a.views)) && (a.buttons === undefined || strings(a.buttons))
       && (a.taskRoot === undefined || typeof a.taskRoot === "string")),
   agents: (v) => Array.isArray(v) && v.length > 0
     && v.every((a) => typeof a?.id === "string" && typeof a.label === "string" && argvOk(a.argv)
@@ -99,7 +91,6 @@ const VALID = {
     && (v.folder === undefined || v.folder === null || typeof v.folder === "string") && (v.rules === undefined || strings(v.rules)),
   taskRoot: (v) => typeof v === "string" && v.trim() !== "",
   projects: (v) => Array.isArray(v) && badProject(v) < 0,
-  doneSignal: (v) => DONE_SIGNALS.includes(v),
   perf: (v) => typeof v === "boolean",
 };
 
@@ -595,11 +586,6 @@ function rowsUnder(s, address, lines) {
 
 // How many agents run in an item (its lead and every live member running one).
 export const agentCount = (item) => item.live.filter(isAgent).length;
-// How many of its agents are working right now.
-export const workingCount = (item) => (item.live ?? []).filter((t) => t.status === "working").length;
-
-// What stands at the left of a task row: its state (Herdr's mark), or how many of its agents work.
-export const ROW_MARKS = ["state", "agents"];
 
 // The folded line of a task's quiet rows, in Herdr's words: "2 done · 12 idle".
 export function quietWords(quiet) {
@@ -653,7 +639,7 @@ export const itemHolding = (items, address) => (address
 // click, the item going, or the shown space changing to one other than the pin's.
 export function nextSelection({ items, selectedKey, pin, focus, lastFocus, shown, lastShown }) {
   let kept = pin;
-  // A pin from a view that shows no space (space null) is never dropped by a space change.
+  // A pin that names no space (space null: going into a task, Details) is never dropped by a space change.
   if (kept && kept.space != null && shown !== lastShown && shown !== kept.space) kept = null;
   if (kept && !items.some((i) => i.key === kept.key)) kept = null;
   if (kept) return { key: kept.key, pin: kept };
@@ -760,7 +746,7 @@ export function stateOf(item, { listed, seen, now, changes }) {
 
 // Herdr's order: "Pinned" (your pins, whatever their state or age), "Needs you", "Done", "Working", "Idle", then "Earlier" (quiet for a day), each most
 // recently changed first (a stale Working item first, the same time A-Z by title), empty ones left out.
-// The groups in Herdr's order, the same in every view: Needs you first.
+// The groups in Herdr's order, the same in the list and the rail: Needs you first.
 export const GROUPS = [
   { id: "pinned", label: "Pinned", status: null },
   { id: "needs", label: "Needs you", status: "blocked" },
@@ -1013,12 +999,12 @@ export function reachability(prev, listed, layouts, now) {
 
 export const isEye = (t) => t?.labels?.["tower.eye"] === "1";
 
-// An area's Eye: the newest live one labelled with the area, else an older Eye for all areas (no
-// tower.area), which serves every area that has none of its own. Null for an area without Eye.
+// An area's Eye: the newest live one labelled with the area. Null for an area without one. (An Eye
+// from before Eyes were per area, without tower.area, is no area's: end it by hand.)
 export function findEye(terms, area, config = null) {
-  if (config && eyeOff(config, area)) return null;
-  const eyes = terms.filter((t) => isLive(t) && isEye(t)).sort((a, b) => (b.created_ms ?? 0) - (a.created_ms ?? 0));
-  return eyes.find((t) => area != null && t.labels?.["tower.area"] === area) ?? eyes.find((t) => !t.labels?.["tower.area"]) ?? null;
+  if (area == null || (config && eyeOff(config, area))) return null;
+  const eyes = terms.filter((t) => isLive(t) && isEye(t) && t.labels?.["tower.area"] === area);
+  return eyes.sort((a, b) => (b.created_ms ?? 0) - (a.created_ms ?? 0))[0] ?? null;
 }
 
 // The area's own Eye settings ({} when it names none); off: the settings say it has no Eye.
@@ -1120,16 +1106,11 @@ export function eyeMessage(config, area) {
 export const REQUEST_MAX_AGE = 2 * 60 * 1000;
 export const REQUEST_MAX_BYTES = 64 * 1024;
 export const ANSWER_KEEP_MINUTES = 10;
-// A lease (the inbox's, the recorder's) is renewed every LEASE_RENEW_MS and free LEASE_MS after the
-// last renewal, so the copy that follows one which went without closing (a mod reload) takes over
-// within half a minute: inside tower-new's 25 s wait from the moment it can act, and before the
-// recorder's beat (once a minute) is two minutes old, which would draw a "Herdr was closed" band.
+// The inbox's lease is renewed every LEASE_RENEW_MS and free LEASE_MS after the last renewal, so the
+// copy that follows one which went without closing (a mod reload) takes over within half a minute:
+// inside tower-new's 25 s wait from the moment it can act.
 export const LEASE_MS = 20 * 1000;
 export const LEASE_RENEW_MS = 10 * 1000;
-// The recorder's lease, which nobody waits on: renewed every 20 s, free after 45 s. Its renewals are
-// the recorder's sign of life (a takeover draws no "Herdr was closed" band while they kept coming).
-export const REC_LEASE_MS = 45 * 1000;
-export const REC_LEASE_RENEW_MS = 20 * 1000;
 
 // Which paths of an inbox watch batch (watchFolder) are requests to read: null when the batch says
 // to look at the whole folder (it holds the folder itself, or there was no batch: the timer
@@ -1150,15 +1131,13 @@ export const mayAct = (lease, id, now, ms = LEASE_MS) => !lease || lease.id === 
 // reads and writes go one at a time (a renewal can't race a take in the same copy); a write that
 // lost reads the file again and counts as held when it names this copy. read(path) gives null
 // for a missing file.
-// A holder renews by writing alone (expecting the text it wrote last), no read; otherAt: when
-// another copy last renewed it, as this copy last read it (a takeover's sign of life).
+// A holder renews by writing alone (expecting the text it wrote last), no read.
 export function leaseKeeper({ path, id, read, write, ms = LEASE_MS, now = () => Date.now() }) {
   let chain = Promise.resolve();
   let queuedAt = null; // since when steps have been waiting on the chain (null: it ran dry)
   let held = false;
   let at = 0;
   let mine = null;
-  let otherAt = 0;
   // A step Herdr cut off (500 ms for a task) never settles, and every step after it would wait for
   // good: a chain busy longer than a lease starts again.
   const step = (f) => {
@@ -1189,7 +1168,6 @@ export function leaseKeeper({ path, id, read, write, ms = LEASE_MS, now = () => 
     // A renewal is due (or this copy doesn't hold it).
     due: (every = LEASE_RENEW_MS) => !held || now() - at >= every,
     // Takes a free or stale lease, or renews this copy's: whether this copy holds it now.
-    otherAt: () => otherAt,
     take: () => step(async () => {
       const t = now();
       const next = JSON.stringify({ id, at: t });
@@ -1204,7 +1182,6 @@ export function leaseKeeper({ path, id, read, write, ms = LEASE_MS, now = () => 
       }
       const text = await read(path).catch(() => null);
       const lease = parse(text);
-      if (lease && lease.id !== id) otherAt = Math.max(otherAt, lease.at ?? 0);
       if (!mayAct(lease, id, t, ms)) return (held = false);
       try {
         await write(path, next, text);
@@ -1442,9 +1419,6 @@ export function checkEyeRequest(req, config, terms, spaceList, age) {
   if (req.by != null && req.by !== area && what !== "status") return { ok: false, why: `this is ${areaLabel(config, req.by)}'s Eye; ${areaLabel(config, area)} is another area` };
   if (what !== "status" && eyeOff(config, area)) return { ok: false, why: `${areaLabel(config, area)} has no Eye (eye: false in the settings)` };
   const eye = findEye(terms, area, config);
-  if (what === "end" && eye && eye.labels?.["tower.area"] !== area) {
-    return { ok: false, why: `the Eye shown in ${areaLabel(config, area)} serves every area: end it from its menu` };
-  }
   const name = `Eye · ${areaLabel(config, area)}`;
   const own = spaceList.filter((s) => !s.machine && s.name === name).map((s) => s.id);
   const byHand = eye ? null : terms.find((t) => isAgent(t) && !isEye(t) && !machineOf(t.address) && own.includes(t.labels?.["herdr.space"])) ?? null;
@@ -1457,7 +1431,7 @@ export function eyeStatusText(config, terms, starting = () => false) {
     const label = areaLabel(config, a.id);
     if (eyeOff(config, a.id)) return `${label}: no Eye (eye: false)`;
     const eye = findEye(terms, a.id, config);
-    if (eye) return `${label}: ${eye.address}, ${eye.status ?? "running"}${eye.labels?.["tower.area"] ? "" : " (the Eye for every area)"}`;
+    if (eye) return `${label}: ${eye.address}, ${eye.status ?? "running"}`;
     return `${label}: ${starting(a.id) ? "starting" : "none"}`;
   }).join("\n");
 }
@@ -1779,7 +1753,7 @@ export function searchItems(items, query, word = "this computer") {
   });
 }
 
-// ── The one model every view draws from (list, Board, Timeline): build2/model-interface.md. ──
+// ── The one model the list and the panel draw from: build2/model-interface.md. ──
 
 // The area an item is in: its lead's task.area, else the machine's area, else the default.
 export const itemArea = (config, item) => areaOf(config, item.machine, item.taskArea);
@@ -1803,7 +1777,7 @@ export function taskModelOnce(ctx, memo) {
   return m;
 }
 
-// One call for every view. ctx: {terms, listed (agents() status by address), spaces, config,
+// One call for the list, the panel's selection and the rail. ctx: {terms, listed (agents() status by address), spaces, config,
 // changes, seen, now, titles (remembered), reach, eye (the Eye's terminal, never an item)}.
 // Returns {areas, items, loose, all, titles}: titles is the new remembered map, or null.
 // Each item (and each left-over in loose) gets:
@@ -1843,7 +1817,7 @@ function taskModelPass({ terms, listed, spaceList, config, changes, seen, now, t
       area: itemArea(config, i),
       state: stateOf(i, ctx),
       word: rowWord(i, ctx),
-      // The lead's own word (the Board's Lead chip): blocked when the ask is its own, a seen Done
+      // The lead's own word (the panel's selection carries it): blocked when the ask is its own, a seen Done
       // idle as on its row; a worker's ask is not the lead's.
       leadWord: i.leadGone ? null : need?.t === i.lead ? "blocked" : i.status === "done" && !finishedUnseen(i, listed, seen, now, changes) ? "idle" : i.status,
       need: need ? { by: need.t.address, kind: need.kind, text: need.msg } : null,
@@ -1853,670 +1827,10 @@ function taskModelPass({ terms, listed, spaceList, config, changes, seen, now, t
     i.group = i.pinned ? "pinned" : i.state;
   }
   return {
-    areas: config.areas.map((a) => ({ id: a.id, label: a.label, home: homeMachine(a), todo: Boolean(a.todo) })),
+    areas: config.areas.map((a) => ({ id: a.id, label: a.label, home: homeMachine(a) })),
     items,
     loose,
     all: found,
     titles: learned,
   };
-}
-
-// ── The recorder: Timeline's past, written by the always-mounted list (needs-timeline.md). ──
-// events.json: {v:1, beat, lanes:{address: {task, taskId, taskTitle, area, role, name, title,
-// machine, parent, created}}, events:[{a, s, turn, at, msg}], looks:[{a, at}], gaps:[{m, from, to}]}.
-
-// events.json keeps 2 days; what is older has moved into the task files (moveOlder), up to
-// rec.moved. A record no move has reached yet keeps 7 days, as before.
-export const REC_KEEP_MS = 2 * 86400000;
-const REC_KEEP_UNMOVED_MS = 7 * 86400000;
-export const REC_GAP_MS = 120 * 1000;
-export const SCREEN_KEEP_MS = 26 * 3600000;
-export const SCREEN_MAX = 1500;
-export const SCREENS_MAX_BYTES = 600 * 1024;
-export const newRecord = () => ({ v: 1, beat: 0, lanes: {}, events: [], looks: [], gaps: [] });
-
-// The word recorded: the core's own word (no agents() override), error as blocked.
-const recWord = (t) => (t.status === "error" ? "blocked" : t.status ?? null);
-
-// Gaps of one machine closer than this are one: a sleeping Mac wakes for a few seconds about every
-// quarter hour, and each wake would leave one more gap for ever. Those seconds (under two pixels at
-// 1h, nothing at longer spans) are then drawn as not recorded.
-export const GAP_JOIN_MS = 10e3;
-
-// The closed gaps of each machine that overlap or lie under ms apart, joined (new objects); open
-// gaps as they are. The same array when nothing joins.
-export function joinGaps(gaps, ms = GAP_JOIN_MS) {
-  const closed = gaps.filter((g) => g.to != null).sort((x, y) => (x.m < y.m ? -1 : x.m > y.m ? 1 : x.from - y.from));
-  const out = [];
-  for (const g of closed) {
-    const prev = out.at(-1);
-    if (prev && prev.m === g.m && g.from - prev.to < ms) {
-      if (g.to > prev.to) out[out.length - 1] = { ...prev, to: g.to };
-      continue;
-    }
-    out.push(g);
-  }
-  if (out.length === closed.length) return gaps;
-  return [...out, ...gaps.filter((g) => g.to == null)].sort((x, y) => x.from - y.from);
-}
-
-// Two writers' gaps as one, the same in either order. Copies of a gap (one joined, one not) give the
-// one that covers most. Each open gap is closed at the first end of a closed one of its machine at or
-// after its start (when that writer first saw the machine answer); a later end belongs to a later
-// silence. Of those still open (a silence after every closed one ended), the earliest per machine.
-export function mergeGaps(gaps) {
-  const closed = gaps.filter((g) => g.to != null);
-  const out = [...closed];
-  const open = new Map();
-  for (const g of gaps.filter((x) => x.to == null)) {
-    const to = Math.min(Infinity, ...closed.filter((c) => c.m === g.m && c.to >= g.from).map((c) => c.to));
-    if (to < Infinity) out.push({ m: g.m, from: g.from, to });
-    else if (!(open.get(g.m)?.from <= g.from)) open.set(g.m, g);
-  }
-  out.push(...open.values());
-  return [...joinGaps(out)].sort((x, y) => x.from - y.from || (x.m < y.m ? -1 : x.m > y.m ? 1 : 0));
-}
-
-// A Herdr gap: nobody watched between the last beat and this start (joined to the one before it
-// when the wake between was only seconds).
-// alive: another sign of life (the recorder lease's last renewal by the copy before this one).
-export function recordStart(rec, now, alive = 0) {
-  const last = Math.max(rec.beat || 0, alive || 0);
-  if (last && now - last > REC_GAP_MS) {
-    rec.gaps.push({ m: "herdr", from: last, to: now });
-    rec.gaps = joinGaps(rec.gaps);
-  }
-  rec.beat = now;
-  return rec;
-}
-
-// One look at the world, folded into rec (changed in place). all: taskModel's items and
-// left-overs; look: the focused agent's address while the window is active, else undefined (no
-// look recorded); reach: reachability(). Returns {dirty, toRead: [{a, at}]} (screens to read: a
-// change into blocked, done or idle).
-// Each address's last event, kept per events array (prune, merge and trim make a new one); a step
-// updates it as it pushes, so a render costs what changed, not the whole history.
-const lastEvents = new WeakMap();
-function lastOf(events) {
-  const was = lastEvents.get(events);
-  if (was && was.n === events.length) return was.map;
-  const map = new Map();
-  for (const e of events) map.set(e.a, e);
-  lastEvents.set(events, { n: events.length, map });
-  return map;
-}
-
-export function recordStep(rec, { terms, all, now, reach = [], look }) {
-  let dirty = false;
-  const toRead = [];
-  const last = lastOf(rec.events);
-  const n0 = rec.events.length;
-  // Lanes: who each terminal is, resolved now (the past keeps its own grouping).
-  for (const item of all) {
-    for (const t of [item.lead, ...item.live].filter(Boolean)) {
-      const role = item.taskId ? t.labels?.["task.role"] ?? (t === item.lead ? "lead" : "worker") : t === item.lead ? "lead" : "worker";
-      const lane = { task: item.key, taskId: item.taskId ?? null, taskTitle: item.title ?? titleOf(item), area: item.area ?? null, role,
-        name: t.name || null, title: t.title || null, machine: machineOf(t.address), parent: t.parent ?? null, created: t.created_ms ?? null,
-        // An Eye (live or ended) is no task: Timeline leaves it out.
-        ...(t.labels?.["tower.eye"] === "1" ? { eye: true } : {}) };
-      const was = rec.lanes[t.address];
-      if (!was || was.task !== lane.task || was.taskTitle !== lane.taskTitle || was.area !== lane.area || was.role !== lane.role || Boolean(was.eye) !== Boolean(lane.eye)) {
-        rec.lanes[t.address] = lane;
-        dirty = true;
-      }
-    }
-  }
-  const present = new Set(terms.map((t) => t.address));
-  for (const t of terms) {
-    const prev = last.get(t.address);
-    if (t.state !== "live") {
-      if (prev && prev.s !== "ended") {
-        rec.events.push({ a: t.address, s: "ended", turn: t.turn ?? null, at: t.finished_ms ?? now, msg: null });
-        dirty = true;
-      }
-      continue;
-    }
-    const s = recWord(t);
-    if (!s || !rec.lanes[t.address]) continue;
-    if (prev && prev.s === s && prev.turn === (t.turn ?? null)) continue;
-    // A local terminal's status_ms is true; a remote mirror's goes stale, so its time is ours.
-    const at = !machineOf(t.address) && t.status_ms && (!prev || t.status_ms > prev.at) ? t.status_ms : now;
-    const msg = s === "blocked" || s === "done" ? t.report?.msg?.trim() || null : null;
-    rec.events.push({ a: t.address, s, turn: t.turn ?? null, at, msg });
-    // A screen for a change; of a state first seen only an ask's (a start would read every agent's).
-    if ((prev || s === "blocked") && (s === "blocked" || s === "done" || s === "idle")) toRead.push({ a: t.address, at });
-    dirty = true;
-  }
-  // Gone from a machine that answered: ended when first missed.
-  for (const a of forgettable([...last.keys()], terms, reach)) {
-    if (!present.has(a) && last.get(a).s !== "ended") {
-      rec.events.push({ a, s: "ended", turn: null, at: now, msg: null });
-      dirty = true;
-    }
-  }
-  // Machines that don't answer: a gap from when they went quiet until they answer again.
-  for (const r of reach.filter((x) => x.name)) {
-    const open = rec.gaps.find((g) => g.m === r.name && g.to == null);
-    if (!r.reachable && !open) {
-      rec.gaps.push({ m: r.name, from: r.since ?? now, to: null });
-      dirty = true;
-    } else if (r.reachable && open) {
-      open.to = now;
-      rec.gaps = joinGaps(rec.gaps);
-      dirty = true;
-    }
-  }
-  const lastLook = rec.looks.length ? rec.looks.at(-1).a : undefined;
-  if (look !== undefined && lastLook !== look) {
-    rec.looks.push({ a: look, at: now });
-    dirty = true;
-  }
-  const ev = rec.events;
-  if (ev.length > n0) {
-    // Usually already in order (each push is now or later); sort only when one is not.
-    let ordered = true;
-    for (let i = Math.max(1, n0); i < ev.length && ordered; i++) ordered = ev[i - 1].at <= ev[i].at;
-    if (ordered) {
-      for (let i = n0; i < ev.length; i++) last.set(ev[i].a, ev[i]);
-      lastEvents.set(ev, { n: ev.length, map: last });
-    } else {
-      ev.sort((x, y) => x.at - y.at);
-      lastEvents.delete(ev);
-    }
-  }
-  return { dirty, toRead };
-}
-
-// Drops what is older than REC_KEEP_MS, keeping each address's last event before the cut (so its
-// state at the window's left edge is known) and its lane while it has events.
-export function pruneRecord(rec, now) {
-  const cut = Math.min(now - REC_KEEP_MS, rec.moved ?? now - REC_KEEP_UNMOVED_MS);
-  const keep = new Map();
-  for (const e of rec.events) if (e.at < cut) keep.set(e.a, e);
-  rec.events = rec.events.filter((e) => e.at >= cut || keep.get(e.a) === e);
-  rec.looks = rec.looks.filter((l) => l.at >= cut);
-  rec.gaps = rec.gaps.filter((g) => g.to == null || g.to >= cut);
-  const used = new Set(rec.events.map((e) => e.a));
-  for (const a of Object.keys(rec.lanes)) if (!used.has(a) && (rec.lanes[a].created ?? now) < cut) delete rec.lanes[a];
-  return rec;
-}
-
-// Two writers (another window, a seeded file): the union of both, mine winning on lanes.
-export function mergeRecords(theirs, mine) {
-  const union = (xs, key) => [...new Map(xs.map((x) => [key(x), x])).values()];
-  const moved = Math.max(theirs.moved ?? 0, mine.moved ?? 0);
-  return {
-    v: 1,
-    ...(moved ? { moved } : {}),
-    beat: Math.max(theirs.beat ?? 0, mine.beat ?? 0),
-    lanes: { ...(theirs.lanes ?? {}), ...mine.lanes },
-    events: union([...(theirs.events ?? []), ...mine.events], (e) => `${e.a}|${e.at}|${e.s}`).sort((x, y) => x.at - y.at),
-    looks: union([...(theirs.looks ?? []), ...mine.looks], (l) => `${l.a}|${l.at}`).sort((x, y) => x.at - y.at),
-    gaps: mergeGaps([...mine.gaps, ...(theirs.gaps ?? [])]),
-  };
-}
-
-// Herdr refuses to read or write a text file over 1 MiB (mod_files::LIMIT, in UTF-8 bytes). Each
-// recorder file stays under REC_FILE_MAX, measured the same way.
-export const FILE_LIMIT = 1024 * 1024;
-export const REC_FILE_MAX = 900 * 1024;
-export const REC_MSG_CUT = 120;
-
-// UTF-8 bytes of a string; a surrogate pair counts 6, never less than the truth. Counted by the
-// regex engine (in QuickJS about 2.5 times a JS loop), and not at all for plain ASCII.
-export function utf8Bytes(s) {
-  if (!/[^\x00-\x7f]/.test(s)) return s.length;
-  return s.length + s.replace(/[\x00-\x7f]+/g, "").length + s.replace(/[\x00-\u07ff]+/g, "").length;
-}
-
-// Whether text written as UTF-8 stays within max bytes; counted only when it could be over (a
-// UTF-16 unit is at most 3 bytes), so a 2-day events.json under 300 KB costs nothing.
-export const fitsBytes = (text, max) => text.length * 3 <= max || utf8Bytes(text) <= max;
-const jsonBytes = (x) => utf8Bytes(JSON.stringify(x));
-
-// Brings events.json under max (changed in place), cheapest loss first: looks, closed gaps, then
-// working/idle/ended events oldest first (each agent's last event, every ask and Done and the event
-// that ends them stay), lanes no event names, ask and Done messages cut to REC_MSG_CUT; only if all
-// that is not enough, the oldest events of any kind, so recording never stops. Returns how many
-// things went (0: it fitted).
-export function fitRecord(rec, max = REC_FILE_MAX) {
-  let over = jsonBytes(rec) - max;
-  if (over <= 0) return 0;
-  let gone = 0;
-  const cost = (x) => jsonBytes(x) + 1;
-  while (over > 0 && rec.looks.length) {
-    over -= cost(rec.looks.shift());
-    gone++;
-  }
-  for (const g of [...rec.gaps].filter((x) => x.to != null).sort((x, y) => x.from - y.from)) {
-    if (over <= 0) break;
-    rec.gaps.splice(rec.gaps.indexOf(g), 1);
-    over -= cost(g);
-    gone++;
-  }
-  if (over > 0) {
-    const last = new Map();
-    const keep = new Set();
-    const before = new Map();
-    for (const e of rec.events) {
-      last.set(e.a, e);
-      if (e.s === "blocked" || e.s === "done" || ["blocked", "done"].includes(before.get(e.a))) keep.add(e);
-      before.set(e.a, e.s);
-    }
-    const drop = new Set();
-    for (const e of rec.events) {
-      if (over <= 0) break;
-      if (keep.has(e) || last.get(e.a) === e) continue;
-      drop.add(e);
-      over -= cost(e);
-    }
-    rec.events = rec.events.filter((e) => !drop.has(e));
-    gone += drop.size;
-  }
-  if (over > 0) {
-    const used = new Set(rec.events.map((e) => e.a));
-    for (const a of Object.keys(rec.lanes)) {
-      if (over <= 0) break;
-      if (used.has(a)) continue;
-      over -= jsonBytes(a) + cost(rec.lanes[a]);
-      delete rec.lanes[a];
-      gone++;
-    }
-  }
-  for (const e of rec.events) {
-    if (over <= 0) break;
-    if (!e.msg || e.msg.length <= REC_MSG_CUT) continue;
-    const was = jsonBytes(e.msg);
-    e.msg = e.msg.slice(0, REC_MSG_CUT);
-    over -= was - jsonBytes(e.msg);
-    gone++;
-  }
-  let i = 0;
-  while (over > 0 && i < rec.events.length) over -= cost(rec.events[i++]);
-  if (i) rec.events = rec.events.slice(i);
-  return gone + i;
-}
-
-// screens.json: {"address@at": text}; the last SCREEN_MAX characters, 26 hours, and at most
-// SCREENS_MAX_BYTES as written (UTF-8, JSON escapes included): past it, idle screens go first,
-// oldest first, then any, oldest first. rec: the record that says which screens are idle.
-// A screen's bytes as written, measured once per screen (its key and text never change).
-const screenCosts = new Map();
-function screenCost(k, text) {
-  const was = screenCosts.get(k);
-  if (was && was.text === text) return was.cost;
-  const cost = jsonBytes(k) + jsonBytes(text) + 2;
-  screenCosts.set(k, { text, cost });
-  return cost;
-}
-
-export function keepScreens(screens, now, rec = null) {
-  const at = (k) => Number(k.slice(k.lastIndexOf("@") + 1));
-  const keys = Object.keys(screens).filter((k) => typeof screens[k] === "string" && now - at(k) <= SCREEN_KEEP_MS).sort((x, y) => at(x) - at(y));
-  const cost = new Map(keys.map((k) => [k, screenCost(k, screens[k])]));
-  if (screenCosts.size > 2 * keys.length + 100) for (const k of screenCosts.keys()) if (!cost.has(k)) screenCosts.delete(k);
-  let bytes = 2;
-  for (const k of keys) bytes += cost.get(k);
-  const idle = new Set((rec?.events ?? []).filter((e) => e.s === "idle").map((e) => `${e.a}@${e.at}`));
-  const drop = new Set();
-  for (const first of [(k) => idle.has(k), () => true]) {
-    for (const k of keys) {
-      if (bytes <= SCREENS_MAX_BYTES) break;
-      if (drop.has(k) || !first(k)) continue;
-      drop.add(k);
-      bytes -= cost.get(k);
-    }
-  }
-  return Object.fromEntries(keys.filter((k) => !drop.has(k)).map((k) => [k, screens[k]]));
-}
-
-// backfill.json ({key: {at, …}}) under max: the entries read longest ago go first.
-export function fitBackfill(cache, max = REC_FILE_MAX) {
-  let over = jsonBytes(cache) - max;
-  if (over <= 0) return cache;
-  const out = { ...cache };
-  for (const k of Object.keys(out).sort((x, y) => (out[x]?.at ?? 0) - (out[y]?.at ?? 0))) {
-    if (over <= 0) break;
-    over -= jsonBytes(k) + jsonBytes(out[k]) + 2;
-    delete out[k];
-  }
-  return out;
-}
-
-// ── The long past (timeline-long.md, Format): once an hour, what events.json holds past 2 days moves
-// into one file per task (timeline/tasks/<encoded task key>.json), thinned with age; index.json
-// names them; a task ended 90 days ago leaves one line in ended.json, kept a year. ──
-const DAY_MS = 86400000;
-export const THIN_FORMS = [
-  { age: 7 * DAY_MS, merge: 600, cut: 120 },
-  { age: 30 * DAY_MS, merge: 3600, cut: 60 },
-];
-export const ENDED_KEEP_MS = 90 * DAY_MS;
-export const SUMMARY_KEEP_MS = 365 * DAY_MS;
-export const FOLDER_BUDGET = 25 * 1024 * 1024;
-export const laneKey = (a, created) => `${a}@${created ?? 0}`;
-export const taskFileName = (key) => `tasks/${encodeURIComponent(key)}.json`;
-export const newIndex = () => ({ v: 1, at: 0, gaps: [], tasks: {} });
-export const newEnded = () => ({ v: 1, tasks: {} });
-const newTaskFile = (part) => ({ v: 1, task: part.key, taskId: part.taskId ?? null, title: part.title ?? null, area: part.area ?? null,
-  from: null, until: null, ended: null, lanes: {}, looks: [] });
-
-// What events.json holds from rec.moved up to 2 days ago, per task and lane (the Eye is no task):
-// {cut, gaps, tasks: [{key, taskId, title, area, lanes: {laneKey: {…lane, events}}, looks}]}. rec unchanged.
-export function takeOlder(rec, now) {
-  const cut = now - REC_KEEP_MS;
-  const since = rec.moved ?? -Infinity;
-  const tasks = new Map();
-  const place = (a) => {
-    const lane = rec.lanes[a];
-    if (!lane?.task || lane.eye) return null;
-    if (!tasks.has(lane.task)) tasks.set(lane.task, { key: lane.task, taskId: lane.taskId ?? null, title: lane.taskTitle ?? null, area: lane.area ?? null, lanes: {}, looks: [] });
-    const t = tasks.get(lane.task);
-    const k = laneKey(a, lane.created);
-    t.lanes[k] ??= { a, role: lane.role ?? null, name: lane.name ?? null, title: lane.title ?? null, machine: lane.machine ?? null,
-      parent: lane.parent ?? null, created: lane.created ?? null, events: [] };
-    return { t, k };
-  };
-  for (const e of rec.events) {
-    if (e.at < since || e.at >= cut) continue;
-    const at = place(e.a);
-    if (at) at.t.lanes[at.k].events.push({ s: e.s, turn: e.turn ?? null, at: e.at, msg: e.msg ?? null });
-  }
-  for (const l of rec.looks) {
-    if (l.at < since || l.at >= cut || !l.a) continue;
-    const at = place(l.a);
-    if (at) at.t.looks.push({ a: at.k, at: l.at });
-  }
-  const gaps = rec.gaps.filter((g) => g.to != null && g.to < cut && g.to >= since);
-  return { cut, gaps, tasks: [...tasks.values()] };
-}
-
-// A part of takeOlder added to its task file (or a new one); adding the same part twice changes nothing.
-export function addToTaskFile(file, part) {
-  const f = file ?? newTaskFile(part);
-  for (const k of ["taskId", "title", "area"]) if (part[k]) f[k] = part[k];
-  const ats = [];
-  for (const [k, l] of Object.entries(part.lanes)) {
-    const was = f.lanes[k] ?? { ended: null, thinTo: null, w: [], asks: [], done: [], events: [] };
-    const seen = new Set(was.events.map((e) => `${e.at}|${e.s}`));
-    const fresh = l.events.filter((e) => !seen.has(`${e.at}|${e.s}`) && (was.thinTo == null || e.at >= was.thinTo));
-    const events = [...was.events, ...fresh].sort((x, y) => x.at - y.at);
-    ats.push(...fresh.map((e) => e.at));
-    const { events: _drop, ...meta } = l;
-    f.lanes[k] = { ...was, ...meta, ended: events.find((e) => e.s === "ended")?.at ?? was.ended, events };
-  }
-  const seenLooks = new Set(f.looks.map((x) => `${x.a}|${x.at}`));
-  const looks = part.looks.filter((x) => !seenLooks.has(`${x.a}|${x.at}`));
-  f.looks = [...f.looks, ...looks].sort((x, y) => x.at - y.at);
-  ats.push(...looks.map((x) => x.at));
-  if (ats.length) {
-    f.from = Math.min(f.from ?? Infinity, ...ats);
-    f.until = Math.max(f.until ?? -Infinity, ...ats);
-  }
-  return f;
-}
-
-// Timeline's rebuilt pasts (backfill.json) into a task file: a lane's own as rebuilt {covers,
-// turns}; an agent hc forgot ("transcript:<program>:<session>", task: this task's id) as a lane of
-// its own (a: null), ended at its last moment.
-export function addRebuilt(file, fill) {
-  for (const [k, lane] of Object.entries(file.lanes)) {
-    const e = fill[k];
-    if (e?.turns) lane.rebuilt = { covers: e.covers ?? null, turns: e.turns };
-  }
-  for (const [k, e] of Object.entries(fill)) {
-    if (!k.startsWith("transcript:") || !e?.turns || e.task == null || e.task !== file.taskId) continue;
-    file.lanes[k] = { a: null, role: e.role ?? "worker", name: e.name ?? null, title: null, machine: e.machine ?? null, parent: null,
-      created: e.first ?? null, ended: e.last ?? null, thinTo: e.last ?? null, w: [], asks: [], done: [], events: [],
-      rebuilt: { covers: e.covers ?? e.first ?? null, turns: e.turns } };
-    if (e.first != null) file.from = Math.min(file.from ?? Infinity, e.first);
-  }
-  return file;
-}
-
-// The indexed tasks whose rebuilt pasts changed since their file was last written.
-export function rebuiltTasks(fill, rec, index) {
-  const taskOfLane = new Map(Object.entries(rec.lanes).map(([a, l]) => [laneKey(a, l.created), l.task]));
-  const out = new Set();
-  for (const [k, e] of Object.entries(fill)) {
-    const task = k.startsWith("transcript:") ? (e?.task != null ? `task:${e.task}` : null) : taskOfLane.get(k);
-    // An entry without its own time was written when the index was.
-    if (task && index.tasks[task] && (e?.at ?? 0) > (index.tasks[task].thinned ?? index.at ?? 0)) out.add(task);
-  }
-  return out;
-}
-
-// A working stretch [from, to] (seconds) onto w, merged with the last one across a gap under merge.
-function addStretch(w, from, to, merge) {
-  if (!(to > from)) return;
-  const last = w.at(-1);
-  if (last && from - last[1] < merge) last[1] = Math.max(last[1], to);
-  else w.push([from, to]);
-}
-const cutMsg = (m, n) => (m == null ? null : m.slice(0, n));
-
-// A lane's raw events before cut (ms) become thinned form: each event lasts until the next, so the
-// last raw one stays raw unless it is the lane's end. thinTo: where the raw events start.
-function thinLane(lane, cut, form) {
-  const ev = lane.events;
-  let k = ev.findIndex((e) => e.at >= cut);
-  if (k < 0) k = ev.at(-1)?.s === "ended" ? ev.length : ev.length - 1;
-  if (k <= 0) return;
-  const c = lane.created ?? 0;
-  const sec = (t) => Math.round((t - c) / 1000);
-  for (let i = 0; i < k; i++) {
-    const e = ev[i];
-    const end = ev[i + 1]?.at ?? e.at;
-    if (e.s === "working") addStretch(lane.w, sec(e.at), sec(end), form.merge);
-    else if (e.s === "blocked") lane.asks.push([sec(e.at), sec(end), cutMsg(e.msg, form.cut)]);
-    else if (e.s === "done" && lane.role === "lead") lane.done.push([sec(e.at), cutMsg(e.msg, form.cut)]);
-  }
-  lane.thinTo = ev[k]?.at ?? ev[k - 1].at;
-  lane.events = ev.slice(k);
-}
-
-// The thinned part before cut (ms) in a coarser form: stretches merged wider, messages cut shorter.
-function coarsenLane(lane, cut, form) {
-  const lim = Math.round((cut - (lane.created ?? 0)) / 1000);
-  const w = [];
-  for (const st of lane.w) {
-    if (st[1] <= lim) addStretch(w, st[0], st[1], form.merge);
-    else w.push(st);
-  }
-  lane.w = w;
-  lane.asks = lane.asks.map((x) => (x[0] < lim ? [x[0], x[1], cutMsg(x[2], form.cut)] : x));
-  lane.done = lane.done.map((x) => (x[0] < lim ? [x[0], cutMsg(x[1], form.cut)] : x));
-}
-
-// A task file thinned by age (forms 1 and 2); looks raw for 7 days, then one per lane per hour.
-export function thinTaskFile(file, now) {
-  const [one, two] = THIN_FORMS;
-  for (const lane of Object.values(file.lanes)) {
-    thinLane(lane, now - one.age, one);
-    coarsenLane(lane, now - two.age, two);
-  }
-  const hourly = new Set();
-  file.looks = file.looks.filter((l) => {
-    if (l.at >= now - one.age) return true;
-    const k = `${l.a}|${Math.floor(l.at / 3600000)}`;
-    if (hourly.has(k)) return false;
-    hourly.add(k);
-    return true;
-  });
-  return file;
-}
-
-// A task file over max: its oldest third one form coarser, then the oldest two thirds, then all;
-// then its looks; then working stretches, oldest first; asks and Dones only if nothing else is left.
-// Returns how many rounds it took (0: it fitted).
-export function fitTaskFile(file, now, max = REC_FILE_MAX) {
-  let rounds = 0;
-  for (let third = 1; third <= 3 && jsonBytes(file) > max; third++, rounds++) coarsenTask(file, now, third);
-  if (jsonBytes(file) <= max) return rounds;
-  file.looks = [];
-  const lanes = Object.values(file.lanes);
-  for (const field of ["w", "asks", "done"]) {
-    while (jsonBytes(file) > max && lanes.some((l) => l[field].length)) {
-      for (const l of lanes) l[field].shift();
-      rounds++;
-    }
-  }
-  return rounds;
-}
-
-// One form coarser up to `thirds` thirds of the file's time (its oldest days first): raw events in
-// form 1, thinned ones in form 2.
-export function coarsenTask(file, now, thirds = 1) {
-  const [one, two] = THIN_FORMS;
-  const from = file.from ?? now;
-  const cut = from + (((file.until ?? now) - from) * thirds) / 3 + 1;
-  for (const lane of Object.values(file.lanes)) {
-    thinLane(lane, cut, one);
-    coarsenLane(lane, cut, two);
-  }
-  return file;
-}
-
-// The budget's second step: no looks older than 7 days.
-export function dropOldLooks(file, now) {
-  file.looks = file.looks.filter((l) => l.at >= now - THIN_FORMS[0].age);
-  return file;
-}
-
-// Its index.json entry (bytes: the file's size as written).
-export function indexEntry(file, bytes, thinned) {
-  const lanes = Object.entries(file.lanes);
-  return { file: taskFileName(file.task), taskId: file.taskId, title: file.title, area: file.area, from: file.from, until: file.until,
-    ended: file.ended, agents: lanes.length, endedLanes: lanes.filter(([, l]) => l.ended != null).map(([k]) => k), bytes, thinned };
-}
-
-// The task files due their thinning: a day or more since the last, holding something over 7 days
-// old (younger, thinning changes nothing); at most max a pass, longest since the last first.
-export function thinDue(index, now, max = 5) {
-  return Object.entries(index.tasks)
-    .filter(([, e]) => now - (e.thinned ?? index.at ?? 0) > DAY_MS && e.from != null && e.from < now - THIN_FORMS[0].age)
-    .sort(([, x], [, y]) => (x.thinned ?? index.at ?? 0) - (y.thinned ?? index.at ?? 0)).slice(0, max).map(([k]) => k);
-}
-
-// A task lives while its row is in the list (live: the model's item keys now); it ends when the row
-// has gone, and lives again if it comes back. Returns the keys whose ended changed.
-export function settleEnds(index, live, now) {
-  const changed = [];
-  for (const [k, e] of Object.entries(index.tasks)) {
-    if (live.has(k) && e.ended != null) e.ended = null;
-    else if (!live.has(k) && e.ended == null) e.ended = now;
-    else continue;
-    changed.push(k);
-  }
-  return changed;
-}
-
-// ended.json's line for a task file.
-export function taskSummary(file) {
-  let workMs = 0;
-  let asks = 0;
-  let longest = 0;
-  const lanes = Object.values(file.lanes);
-  for (const l of lanes) {
-    for (const [a, b] of l.w) workMs += (b - a) * 1000;
-    for (const [a, b] of l.asks) {
-      asks++;
-      if (b != null) longest = Math.max(longest, (b - a) * 1000);
-    }
-    l.events.forEach((e, i) => {
-      const end = l.events[i + 1]?.at;
-      if (e.s === "blocked") asks++;
-      if (end == null) return;
-      if (e.s === "working") workMs += end - e.at;
-      if (e.s === "blocked") longest = Math.max(longest, end - e.at);
-    });
-  }
-  return { taskId: file.taskId, title: file.title, area: file.area, from: file.from, to: file.ended ?? file.until, agents: lanes.length, asks, workMs, longestAskMs: longest };
-}
-
-// ended.json without the lines older than a year.
-export function pruneEnded(ended, now) {
-  ended.tasks = Object.fromEntries(Object.entries(ended.tasks).filter(([, t]) => now - (t.to ?? 0) < SUMMARY_KEEP_MS));
-  return ended;
-}
-
-// Over the folder's budget: what to do, in order (timeline-long.md (d)), each a step the caller
-// takes and then measures again: old looks out of every task file, then ended tasks folded into
-// ended.json (oldest ended first), then live tasks one form coarser (oldest first).
-export function budgetSteps(index) {
-  const entries = Object.entries(index.tasks);
-  const byFrom = [...entries].sort(([, x], [, y]) => (x.from ?? 0) - (y.from ?? 0));
-  return [
-    ...byFrom.map(([key]) => ({ key, step: "looks" })),
-    ...entries.filter(([, e]) => e.ended != null).sort(([, x], [, y]) => x.ended - y.ended).map(([key]) => ({ key, step: "fold" })),
-    ...byFrom.filter(([, e]) => e.ended == null).map(([key]) => ({ key, step: "coarsen" })),
-  ];
-}
-
-// ── Use: which views, shapes and variants you switch to (use.jsonl), summed up in use.md. ──
-// Lines: {at, what, from, to, how}; what is a switch (view, shape, rowMark, doneSignal), or
-// "active" (the window gained or lost focus), "beat" (every 10 minutes while active) or "start".
-export const USE_SWITCHES = { view: "Views", shape: "Shapes", layout: "Sidebar layouts", area: "Areas", rowMark: "Left of a task", doneSignal: "Done in another area" };
-export const USE_BEAT_MS = 10 * 60000;
-
-// Time on screen per view, counted only while the window was active, from line to line; a start
-// ends the stretch at the line before it (Herdr quit in between), so it errs short.
-export function useSummary(text, now) {
-  const lines = [];
-  for (const raw of (text ?? "").split("\n")) {
-    try {
-      const l = JSON.parse(raw);
-      if (l && l.what && l.at) lines.push({ ...l, ms: Date.parse(l.at) });
-    } catch {}
-  }
-  const counts = {};
-  const time = {};
-  const areaTime = {};
-  let view = "list";
-  let area = null;
-  let active = false;
-  let since = null;
-  const close = (at) => {
-    if (active && since != null && at > since) {
-      time[view] = (time[view] ?? 0) + (at - since);
-      if (area) areaTime[area] = (areaTime[area] ?? 0) + (at - since);
-    }
-    since = at;
-  };
-  let lastMs = null;
-  for (const l of lines) {
-    if (l.what === "start") {
-      close(lastMs ?? l.ms);
-      active = false;
-    } else close(l.ms);
-    if (USE_SWITCHES[l.what]) {
-      const c = ((counts[l.what] ??= {})[l.to] ??= { n: 0, keys: 0, last: null });
-      c.n += 1;
-      if (l.how === "key") c.keys += 1;
-      c.last = l.at;
-      if (l.what === "view") view = l.to;
-      if (l.what === "area") area = l.to;
-    }
-    if (l.what === "active") active = l.to === true;
-    lastMs = l.ms;
-  }
-  if (active && lastMs != null) close(Math.min(now, lastMs + USE_BEAT_MS));
-  const mins = (ms) => (ms == null ? "" : ms < 60000 ? "under a minute" : `about ${Math.round(ms / 60000)} min`);
-  const out = ["# How Tower is used", "",
-    `Written ${new Date(now).toISOString().slice(0, 16).replace("T", " ")} from use.jsonl (${lines.filter((l) => USE_SWITCHES[l.what]).length} switches).`,
-    "Time is an estimate: it counts only while the Herdr window was active, from one line to the next, and stops at the last line before Herdr quit.", ""];
-  for (const [what, title] of Object.entries(USE_SWITCHES)) {
-    const rows = Object.entries(counts[what] ?? {});
-    if (!rows.length) continue;
-    const timed = what === "view" ? time : what === "area" ? areaTime : null;
-    out.push(`## ${title}`, "", timed ? "| To | Switches | By key | Last | Time on screen |" : "| To | Switches | By key | Last |",
-      timed ? "| --- | --- | --- | --- | --- |" : "| --- | --- | --- | --- |");
-    for (const [to, c] of rows.sort((a, b) => b[1].n - a[1].n)) {
-      out.push(`| ${to} | ${c.n} | ${c.keys} | ${c.last.slice(0, 16).replace("T", " ")} |${timed ? ` ${mins(timed[to])} |` : ""}`);
-    }
-    out.push("");
-  }
-  const never = Object.entries(time).filter(([v]) => !counts.view?.[v]);
-  if (never.length) out.push(`Before any switch: ${never.map(([v, ms]) => `${v} ${mins(ms)}`).join(", ")}.`, "");
-  return out.join("\n");
 }

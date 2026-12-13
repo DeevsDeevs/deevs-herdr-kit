@@ -19,18 +19,9 @@ const layoutOf = ({ rail = false, sidebar = true } = {}) => ({
       { id: "tower-list", content: { mod: "agent-tower" } },
       { id: "tower-detail", content: { mod: "agent-tower-panel" } },
     ] },
-    { id: "work", children: [
-      { id: "tower-viewbar", content: { mod: "agent-tower", props: { viewBar: true } } },
-      { id: "work-view", children: [{ id: "main" }, { id: "tower-stage", content: { mod: "agent-tower", props: { stage: true } } }] },
-    ] },
+    { id: "work", children: [{ id: "work-view", children: [{ id: "main" }] }] },
   ],
 });
-
-// The stage learns its size from on_size_change, which the stubs never fire: a 1100 × 720 centre.
-const stage = (view, span) => ({ mod: "agent-tower", props: { stage: true }, view, setup: (inst) => {
-  inst.size = { width: 1100, height: 720 };
-  if (span != null) inst.viewState = { ...inst.viewState, timeline: { ...(inst.viewState?.timeline ?? {}), span } };
-} });
 
 export const MOD_CASES = [
   { case: "list docked", mod: "agent-tower", props: {} },
@@ -42,11 +33,6 @@ export const MOD_CASES = [
   { case: "list composer open", mod: "agent-tower", props: {}, setup: (inst) => {
     inst.composing = true;
   } },
-  { case: "Board", ...stage("board") },
-  { case: "Timeline Day", ...stage("timeline", 3) },
-  { case: "Timeline Week", ...stage("timeline", 4) },
-  { case: "Timeline Month", ...stage("timeline", 5) },
-  { case: "Radar", ...stage("radar") },
   { case: "Details card", mod: "agent-tower-panel", props: {} },
   // The same minute while the task works: each second its working agents start a turn (Herdr draws
   // the panel again on each change).
@@ -77,7 +63,7 @@ export async function benchMods({ kit, fixture, clock, settle, runs = 10, idleSe
     for (const c of cases) {
       fake = fixture.now;
       const fx = globalThis.__fx = {
-        fixture: { ...fixture, terms: JSON.parse(JSON.stringify(fixture.terms)) }, files: { ...fixture.files }, active: c.active ?? true, shared: { "agent-tower.selected": selected, "agent-tower.view": { view: c.view ?? "list", shape: "sidebar" } },
+        fixture: { ...fixture, terms: JSON.parse(JSON.stringify(fixture.terms)) }, files: { ...fixture.files }, active: c.active ?? true, shared: { "agent-tower.selected": selected },
         props: c.props, layout: layoutOf(c.layout), focused: null, log: [], elements: 0, calls: 0, sharedSet: 0,
       };
       const timers = [];

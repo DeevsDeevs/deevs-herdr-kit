@@ -73,20 +73,6 @@
       "resizable": false,
       "children": [
         {
-          "id": "tower-viewbar",
-          "type": "block",
-          "size": {
-            "px": 32
-          },
-          "window_drag": true,
-          "content": {
-            "mod": "agent-tower",
-            "props": {
-              "viewBar": true
-            }
-          }
-        },
-        {
           "id": "tabs",
           "type": "block",
           "size": {
@@ -137,17 +123,6 @@
                         "position": "top",
                         "reveal": "always"
                       }
-                    }
-                  }
-                },
-                {
-                  "id": "tower-stage",
-                  "type": "block",
-                  "content": {
-                    "mod": "agent-tower",
-                    "props": {
-                      "stage": true,
-                      "bar": false
                     }
                   }
                 }

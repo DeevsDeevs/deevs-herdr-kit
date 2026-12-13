@@ -179,14 +179,6 @@ function shownWhere(node, test, hidden = false) {
   return kids.some((k) => shownWhere(k, test, hidden || Boolean(node.hidden) || (node.type === "stack" && k.id !== (node.active ?? kids[0]?.id))));
 }
 export const blockShown = (root, mod) => shownWhere(root, (n) => n.content?.mod === mod);
-export const nodeShown = (root, id) => shownWhere(root, (n) => n.id === id);
-
-// tower-solo: Herdr's panel and our column take turns. seen: what the last look found while our
-// column was open (null: it was closed since). Returns the id to hide, or null.
-export function soloHide(herdr, ours, seen) {
-  if (!herdr || !ours) return null;
-  return seen && !seen.herdr ? "tower-detail" : "panel";
-}
 
 // ---- Masking: before anything is drawn or put in a tooltip.
 
@@ -454,27 +446,6 @@ export const shownFolder = (d, data) => (data?.launch_gone && d.liveCwd ? d.live
 
 // The footer's folder: its last path segment (the full path goes in the tooltip).
 export const folderOf = (path) => path?.replace(/\/+$/, "").split("/").pop() || path || null;
-
-// ---- A past moment (Timeline's click on a stretch, shared agent-tower.moment).
-
-const THEN = { working: "Working", blocked: "Waiting on you", done: "Done", idle: "Idle", ended: "Ended" };
-const two = (n) => String(n).padStart(2, "0");
-export const clockOf = (ms) => {
-  const d = new Date(ms);
-  return `${two(d.getHours())}:${two(d.getMinutes())}`;
-};
-
-// { word, span, looked, live }: "Working", "05:36–08:26 · 2h", "you looked after 19m". A stretch
-// still going (to null) says "since 05:36" and is live: its screen is the agent's own, now.
-export function thenWords(moment, now) {
-  const live = moment.to == null;
-  const span = `${live ? `since ${clockOf(moment.at)}` : `${clockOf(moment.at)}–${clockOf(moment.to)}`} · ${duration((moment.to ?? now) - moment.at)}`;
-  const looked = moment.looked != null ? `you looked after ${duration(moment.looked)}` : moment.word === "blocked" ? "not looked at yet" : null;
-  return { word: THEN[moment.word] ?? moment.word ?? "", span, looked, live };
-}
-
-// The newest lines of a kept screen, without the blank ones at its foot.
-export const screenTail = (text, n = 16) => text.replace(/\s+$/, "").split("\n").slice(-n).join("\n");
 
 // ---- Read scheduling.
 

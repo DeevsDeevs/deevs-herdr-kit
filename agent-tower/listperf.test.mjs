@@ -2,7 +2,7 @@
 // host read a fresh copy as Herdr converts it. A guard against it getting slower. Calibration: the
 // owner's Mac logged the list at 13.5 ms median on the code this harness times at 5.44-5.60 ms (the
 // 15:51 snapshot), about ×2.45; by that, it now projects to about 7 ms with nothing new and 11 with a
-// terminal changing (views use ×8, which would say 23 and 37). Skipped without qjs.
+// terminal changing. Skipped without qjs.
 // Projects: the same record with the shown area's tasks grouped under three projects; an area
 // without projects must draw exactly as before them (the same builder calls).
 import assert from "node:assert/strict";
@@ -18,10 +18,13 @@ if (!qjs) {
   console.log("listperf skipped (no qjs)");
   process.exit(0);
 }
-// QuickJS ms per render on the big record, over which this fails (about 15% above what it takes now).
-const CEILING = { "list, nothing new": 3.3, "list, a terminal changes": 5.3, "projects, nothing new": 3.3, "projects, a terminal changes": 5.3 };
-// The builder calls of a list without projects, as before projects were built.
-const CALLS = 2743;
+// QuickJS ms per render on the big record, over which this fails: about 15% above what it takes now
+// (2.94 and 4.53 ms for the list, 2.99 and 4.55 with projects, on the shared server), and never
+// above the ceilings it had before (3.3).
+const CEILING = { "list, nothing new": 3.3, "list, a terminal changes": 5.2, "projects, nothing new": 3.3, "projects, a terminal changes": 5.2 };
+// The builder calls of a list without projects: 2743 before projects were built, 2722 since the views
+// were removed (the header's views icon, 21 calls, is gone; nothing else changed).
+const CALLS = 2722;
 const MAC = 2.45;
 const root = mkdtempSync(join(tmpdir(), "tower-listperf-"));
 let rows;

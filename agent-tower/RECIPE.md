@@ -35,33 +35,12 @@ One column on `chrome`, 13px text, in the vocabulary of Herdr's shipped `agents`
   (14px, 4px corners, `blocked` at 15% under `blocked` 10.5px bold) with the number of its
   items under Needs you, tooltip "2 need you in Work". On the right, while the shown area has no running Eye (and
   its `eye` is not `false`), a 26px eye icon button "Start the Eye" (it starts that area's) (dimmed, "Starting the Eye…", while it starts),
-  then, with Views switch "One icon in the list's header" (and not in the window), a 26px
-  button with the shown view's icon, "Views", opening a 240px menu: the area's views with
-  their keys (the shown one checked), "New: <recipe>" for each of the area's `buttons`, and
-  "Take the whole window" / "Show the list beside it" while a view other than List is up;
-  a 26px `search` icon button "Search tasks, agents and machines in every area (Ctrl-S /)"
+  then a 26px `search` icon button "Search tasks, agents and machines in every area (Ctrl-S /)"
   (below), then a 26px `plus` icon button, "Tell the Eye, start a task or a space" while an
   Eye runs, else "New task or space" (`dim`, hover `hover` + `foreground`, shown pressed while the composer is
   open); in the window also a 26px `x` button, "Close (Esc)". No title: Herdr's brand row
   sits above it.
-- **The area's menu** (a right-click on the header, 240px): "New task", the area's views
-  with their keys, then "Settings…", which opens Switches. With "Right-click on the area
-  row" set to "These settings", the right-click opens Switches directly.
-- **Switches**: a 260px popup with eight sections, each choice checked when current and
-  remembered in shared state: "Done in another area" (below); "Left of a task" ("Its
-  state", "How many agents work"; `shared("agent-tower.rowMark")`, default Its state);
-  "Views switch" ("One icon in the list's header", "A bar above the centre", "A row at the
-  foot of the list"; `agent-tower.viewSwitch`, default the bar, the header icon in a layout
-  without `tower-viewbar`); "A list row while a view is up" ("Goes into the task" / "Peeks,
-  the view stays") and "An agent clicked in a view" ("Goes into its task" / "Peeks, the
-  view stays"); "A task in another area" ("Brings
-  its area's window" / "Shows it here"); "Right-click on the area row" ("The area's menu" /
-  "These settings"); "Double-click on a task" ("Same as a click" / "Renames it"), the last
-  five each kept in `agent-tower.choice.<name>`. Every flip and view switch is appended to
-  `<tower folder>/use.jsonl` as `{at, what, from, to, how}` (`how`: click, key, menu or
-  back) so unused variants can go; `use.md` beside it sums up what was switched to, how
-  often and about how long each view was on screen, rewritten at most every 10 minutes and
-  when the list closes.
+- **The area's menu** (a right-click on the header, 240px): "New task", which opens the composer.
 - **Search**: the magnifier or `agent-tower.search` (`ctrl-s /` in keys.json) opens a 28px
   field under the header (`accent` border, `search` glyph, an `x` that closes it; Esc closes
   it too). While it holds words, the list is one group headed "N tasks" ("1 task"; "Nothing
@@ -72,27 +51,11 @@ One column on `chrome`, 13px text, in the vocabulary of Herdr's shipped `agents`
   one from another area carries that area as its note; a match inside the task opens its
   tree and its idle line. Not searched: screens (`hc read` per item would be slow) and ended
   tasks (hc keeps them a day; the list reads live terminals only).
-- **Finished elsewhere** (an experiment, switchable while you look): how the header tells
-  that something finished unseen in an area you are not looking at. The Switches popup's "Done
-  in another area" section has "Dot by the area name", "Breathing dot by the area name",
-  "Line at the bottom" and "Off", the current one checked; the choice is `shared("agent-tower.doneSignal")`, so the docked list and the
-  window agree, and the settings key `doneSignal` gives the default (Dot when unset). The
-  red count stays exactly as it was.
-  - **Dot**: after the other area's word (and after its red pill, if any) Herdr's still 7px
-    `done` dot, never a number: one finish and ten look the same. The word's tooltip:
-    "2 need you · 3 done in Personal", then the newest three as "title · age", then
-    "+N more".
-  - **Pulse**: the same dot, breathing (opacity 1 ↔ 0.35, 1.6 s) while the newest finish is
-    younger than 5 minutes and the area has no red count; the existing 60 s redraw stops
-    it, so it lasts 5 to 6 minutes, and a burst is one long pulse. With a red count beside
-    it, it stays still.
-  - **Line**: nothing on the header; at the bottom, above the machine lines, one 26px line
-    per other area with news: "Personal · File the 2025 tax return  3m ●" for one finish,
-    "Personal · 10 done  <1m ●" for several (the newest one's age), tooltip with the newest
-    three and "Open it" / "Go to Personal". A click on one finish
-    does what a Done row does (marks it seen, selects it, goes to it) and stays in this
-    area; on several it switches to that area with Done unfolded.
-  - **Off**: nothing.
+- **Finished elsewhere**: after another area's word (and after its red pill, if any) Herdr's
+  still 7px `done` dot, never a number: one finish and ten look the same. The word's tooltip:
+  "2 need you · 3 done in Personal", then the newest three as "title · age", then "+N more".
+  The red count stays exactly as it was. Crowded (the words don't fit beside the icons), a
+  count speaks for its area and the dot gives way to it.
   - **News** (`model.areaNews`): an item in another area that is in Done (not needing you:
     the red count's items never count twice; never a left-over) and changed after you last
     left that area. Leaving an area stamps `shared("agent-tower.areaLeft")[area]` with now,
@@ -191,18 +154,14 @@ One column on `chrome`, 13px text, in the vocabulary of Herdr's shipped `agents`
   composer with an "in <label>" chip on (a click on the chip turns it off: a loose task as
   before; Herdr's "New space" chip is left out while it is on; the hint's "on <machine>" is the
   project's). A starting task of a project shows under its row. A task whose project is unknown
-  or of another area is loose. The rail, the search results and the other views draw no
-  project rows. An area without projects draws exactly as before them.
+  or of another area is loose. The rail and the search results draw no project rows. An area without projects draws exactly as before them.
 - **An item row**, Herdr's agent row: 8px side and 5px vertical padding, 8px corners,
   hover `hover`, `selected` when it is the selected item (below), no tooltip on the row (it
   covered the next row's wait line); the title has one, the whole title, only when it is too
   long to show whole (not while the row's menu is open). A 20px line with 9px gaps:
   - what stands at the left says something about the task (the space's letter said
-    nothing): by the "Left of a task" switch, **its state**, the row's status mark (below)
-    in an 18px cell, and then the mark column at the right stays empty; or **how many agents
-    work** in it (its live terminals whose status is working), 10.5px bold in `working` on
-    an 18px tile with 5px corners, `working` at 15%, with the mark at the right as before; a
-    task that needs you, or has none working, shows its state mark there instead;
+    nothing): its state, the row's status mark (below) in an 18px cell, and then the mark
+    column at the right stays empty;
   - the title: `task.title` for a task; else the agent's own title, cleaned the way Herdr's
     agents list cleans it (no status glyph, not the program's name, not a path, no program
     glyph in front: "π - shad" reads "shad"); else the space name. `muted` when the item is
@@ -380,8 +339,7 @@ come from the app's program table.
   agents; a mod can't add to it.) Else it is working when anything in it works, whatever
   its lead's word (a done lead whose workers still work: Working); else finished when its
   lead is done (it finished and nobody has looked since); else idle (see Done and Earlier
-  below). Every view (Board's columns, Radar, Watchlist, Timeline's line and its "now", the
-  rail, the panel's header mark) shows that same word. An area's pill counts its
+  below). The rail and the panel's header mark show that same word. An area's pill counts its
   Needs you only.
 - **Done**: a lead with a pane is Done while Herdr says "done" (Herdr clears it when
   someone looks). A lead without a pane (an `hc run` lead, which `agents()` never lists) is
@@ -411,8 +369,7 @@ come from the app's program table.
   restart: before it looks, a copy folds in another copy's writing (`model.mergeChanges`: for
   the same word and turn the earlier time wins, for another state the later sighting, on the
   same time the higher turn, then the word), so every copy ends with the same times; only the
-  copy whose entry won writes back, under a new `changesV`. A change another copy saw first
-  is still news to the recorder's holder. A terminal no longer in `terminals()` is marked
+  copy whose entry won writes back, under a new `changesV`. A terminal no longer in `terminals()` is marked
   gone and forgotten a day later (`model.forgettable` picks which may be marked), but only
   on a machine that answered and showed terminals in that read: a quiet machine, or the
   empty read right after a start, loses nothing; one that comes back with the same word and
@@ -424,30 +381,21 @@ come from the app's program table.
   terminal inside (a terminal without a `herdr.space` label counts for the space of
   whatever started it). A click runs `space.select {id}`; a right-click opens Herdr's own
   space menu, the way the shipped `spaces` mod opens it.
-- **Board's Lead chip** (on the selected card) shows the lead's own word (`leadWord`:
-  blocked when the ask is the lead's own, a seen Done idle), not the task's, so an idle lead
-  whose worker asks or works is no blocked or busy lead.
-- **Views**: List, Board, Timeline, Radar and Watchlist. An area offers List, Board,
-  Timeline and Radar unless its `views` setting lists others; the first listed is where it
-  opens. A view other than List shows either in the centre beside the list or over the
-  whole window (the sidebar hidden); `ctrl-s m` flips that. Each area comes back to the
-  view, shape and task it was left on.
+- **Views**: the list is the only one (Board, Timeline, Radar and Watchlist were removed).
+  A layout file from before keeps working: its `tower-viewbar` block is hidden and its
+  `work-view` stack shows `main`, once per list copy; the `stage`, `stageBar` and `viewBar`
+  copies draw an empty block. Each area comes back to the task it was left on.
 - **A click on a task row selects the task and opens its lead**, also
-  when you come back to it from one of its workers; folding is the chevron's alone. A task
-  clicked in Board, Radar or Timeline goes into it: the list's screen comes back (the sidebar
-  shown in either shape) with its lead open, and "‹ Board" (the view's icon and name, where
-  the views switch sits: the list's first line, the bar, or the foot row) goes back one step,
-  shape included. Any other view switch forgets it. Views call `ui.select` for this; `ui.pick`
-  selects without leaving the view. A click on a row or a merged row's member also runs
+  when you come back to it from one of its workers; folding is the chevron's alone. A double
+  click is a click. A click on a row or a merged row's member also runs
   `layout.show {id: "tower-detail"}` when the layout has that column hidden. A click on its lead or worker row opens that terminal: `pane.focus
   {terminal}` when it has a pane. A lead without a pane (started with `hc run`) gets a real
   tab the first time the task is clicked into (a row, a search hit, a rail dot, Details, a
   toast, an arrival from another area's window), where Keep below puts one: here, its task's
   space, or a new space on its machine named after the task. The list goes to that tab, and
   the next click goes to it with `pane.focus`. A click while the tab is still coming (under
-  10 s) does nothing. A worker without a pane, any click while the centre is hidden (a view
-  or the whole window is up), a list row under "Peeks, the view stays", and "Peek" in the
-  item menu (a look at the lead without going in) open the list's own
+  10 s) does nothing. A worker without a pane and "Peek" in the item menu (a look at the lead
+  without going in) open the list's own
   peek, Herdr's 80% dialog with this mod as its 36px header (`props.peekBar`): the machine
   (`server` glyph and name on `raised`), the task title, the worker's name, its state in
   Herdr's words, then Keep and ✕. Herdr's own peek names neither machine nor task, and its
@@ -512,12 +460,11 @@ come from the app's program table.
   `contract` keys are ignored. `model.test` checks only what both still share: the report
   command the mod names (`model.REPORT`) and the skill's commands.
 - **The Eye**, one per area. An area's Eye is the newest live terminal labelled
-  `tower.eye=1` and `tower.area=<area id>` (`model.findEye(terms, area)`); an older Eye with
-  `tower.eye=1` and no `tower.area` (from before Eyes were per area) stands in for every area
-  that has none of its own and doesn't say `eye: false`, until you end it. No terminal with `tower.eye=1` is ever an item.
+  `tower.eye=1` and `tower.area=<area id>` (`model.findEye(terms, area)`); an Eye from before
+  Eyes were per area (no `tower.area`) is no area's and does not show (end it by hand). No
+  terminal with `tower.eye=1` is ever an item.
   An area with `eye: false` has none: no icon, row, chip or rail cell. An Eye is only ever
-  started by your click on the eye icon (the header's, the rail's Eye cell or the whole
-  window's bar), for the shown area, or by `tower-eye start` (below): a space "Eye · <area label>" on this computer in the
+  started by your click on the eye icon (the header's or the rail's Eye cell), for the shown area, or by `tower-eye start` (below): a space "Eye · <area label>" on this computer in the
   area's `eye.folder`, else `<eye.folder>/<area id>`, else `<tower folder>/eye/<area id>`
   (a `/` in the id becomes `-`; made if missing), with the area's `eye.agent`, else
   `roles.eye` (an unknown agent id falls back to it, with a toast once a day), run through
@@ -529,10 +476,7 @@ come from the app's program table.
   has it answer first with where its area stands, from its `tasks` command). End kills and `hc rm`s that
   Eye's terminal only; there is no Restart (End, then start it again). The mod never sends
   an Eye anything but what you typed.
-  - **In the whole window** (the list hidden), the bar shows the shown area's eye icon after
-    the area chips: a click opens its Eye, a right-click its menu, a red dot while it waits;
-    with none running, a click starts one ("Starting the Eye…" in every copy while it starts,
-    through a shared stamp). No icon with `eye: false`.
+  - "Starting the Eye…" shows in every copy while it starts, through a shared stamp.
   - **Its limit is a rule and one check, not a wall.** Checked: `tower-new` sends
     `TOWER_AREA` with the request and a recipe of another area is refused. Rules only:
     `hc ls` shows every terminal on every machine and `hc send` reaches any of them; an
@@ -545,8 +489,7 @@ come from the app's program table.
     for `eye: false`. An agent started by hand on this computer in a space named exactly
     "Eye · <area label>" is labelled `tower.eye=1 tower.area=<id>` instead of starting a
     second ("t6 in "Eye · Personal" is Personal's Eye now"); it has no `TOWER_AREA`, so
-    `tower-new` doesn't check its area. `end` ends that area's own Eye only; the older Eye for
-    every area is refused ("end it from its menu"). From an Eye (`TOWER_AREA` set, sent as
+    `tower-new` doesn't check its area. `end` ends that area's own Eye only. From an Eye (`TOWER_AREA` set, sent as
     `by`), `start` and `end` act on its own area only; `status` sees all.
 - **Projects**: a project is a named home that holds several tasks, on any machines; a task is
   still one piece of work and sits loose or in one project, which belongs to one area. Settings:
@@ -624,24 +567,10 @@ come from the app's program table.
   on wrong usage. A title that is only spaces is refused, "the title is empty". The docked copy (never a window) watches the inbox with `watchFolder`,
   scans it at start and on a 5 s tick, and acts only while it holds the lease file
   `<tower dir>/inbox.lease` (`model.leaseKeeper`; renewed every 10 s, free 20 s after the
-  last renewal, a copy without it tries every 10 s, released when the copy closes). Timeline's
-  recorder works the same way on `recorder.lease` (renewed every 20 s, free 45 s after), held
-  only by a docked list (every layout with a view has one; a view's own copy never takes it;
-  a copy that takes it back records nothing until it has read the record again):
-  the holder records from its one-second look, drawn or not, on a change, a new look, an
-  ended terminal and every 30 s, and a look that comes over 2 minutes after the last (the
-  computer slept) marks the time between as not recorded. A gap less than 10 s after the one
-  before it on the same machine joins it (`model.joinGaps`, `GAP_JOIN_MS`): a sleeping Mac
-  that wakes for a few seconds every quarter hour leaves one gap, not one per wake, and those
-  seconds are drawn as not recorded. The recorder joins when it adds or closes a gap, merges
-  two writers' files, loads `events.json` and moves gaps into `index.json`; Timeline joins
-  when it reads either file, so a file written before this reads joined. The
-  tower dir holds `config.json`, `inbox/`, `outbox/`, `inbox.lease`, `recorder.lease`,
-  `bin/` (workers' scripts), `eye/<area id>/`, `use.jsonl`, `use.md`, `perf.jsonl`,
-  `timeline/` (`events.json`, `screens.json`, `beat.json`, `index.json`, `ended.json`,
-  `backfill.json`, `tasks/`: Timeline's history, trimmed under Herdr's 1 MiB file limit),
-  and for Watchlist `watchlist.json` and the notes file it names (default
-  `investing-notes.md`). The inbox and outbox are created 0700, and narrowed to 0700 when
+  last renewal, a copy without it tries every 10 s, released when the copy closes). The
+  tower dir holds `config.json`, `inbox/`, `outbox/`, `inbox.lease`, `bin/` (workers'
+  scripts), `eye/<area id>/` and `perf.jsonl`. Older versions left `recorder.lease`,
+  `use.jsonl`, `use.md` and `timeline/` there; nothing reads them now. The inbox and outbox are created 0700, and narrowed to 0700 when
   wider. Only regular files are acted on (`find -type f`: a link or a folder is never
   read). One read at a time; each request is deleted, then checked: over 64 KB is "too
   big"; an id already handled this session is "already handled";
@@ -649,7 +578,7 @@ come from the app's program table.
   time, is "too old", more than two minutes ahead is "its time is more than two minutes
   ahead"; an unknown recipe or agent or no words says so in words; a request with an `area`
   naming a recipe of another area is refused ("the recipe X is in Personal; this is Work's
-  Eye"). A request without `area` (by hand, or from an older Eye) is not area-checked. Then it goes
+  Eye"). A request without `area` (by hand) is not area-checked. Then it goes
   through the composer's own start (`startTask`: refusals, machine check, pending row,
   label). The answer is `{ok: true, task, starting: true}` as soon as the start goes
   ahead (the request is checked and its machine answers), before the folder
@@ -664,12 +593,8 @@ come from the app's program table.
   is asked for.
   One more request shape goes the same way (same lease, size, age and id checks), answered
   with `{ok, why?, text}` that the script prints: `{eye: {do, area, by}}` from `tower-eye`
-  (`by` is the sender's `TOWER_AREA`). `tower-adopt [--apply] [--space <id or name> [--title <words>]
-  [--lead <address>] [--area <id>]]` sends `{adopt: {apply, space?, area?, title?, lead?},
-  at}`: it makes spaces made before Tower into tasks by labels only (one space, one task,
-  named after the space, in its machine's area). Without `--apply` it is a dry run printing
-  each space's title, area, lead and workers, its machine and how long it has been quiet.
-  It waits up to 60 seconds; exit 0 done, 1 not, 2 wrong usage. Like `tower-new`, all of them need
+  (`by` is the sender's `TOWER_AREA`). A request from `tower-adopt` (removed) is
+  read as a start and refused for naming no recipe. Like `tower-new`, all of them need
   Agent Tower showing; in a layout without it nobody reads the inbox, and they say so after
   their wait.
 - A recipe naming an agent the settings don't have falls back to the role's default, with a
@@ -865,8 +790,8 @@ come from the app's program table.
 - **Selection**, for the panel mod: `shared("agent-tower.selected")` is
   `{ key, lead: <live lead address or null>, members: [live addresses], title, ids, area,
   status, leadWord, need }` or null (`ids`: the task ids folded in; `area`: the area the list
-  shows it in; `status`: the row's word; `leadWord`: the lead's own word, as on Board's Lead
-  chip; `need`: `{by, kind, text}` while it needs you, else null).
+  shows it in; `status`: the row's word; `leadWord`: the lead's own word (blocked when the ask
+  is the lead's own, a seen Done idle); `need`: `{by, kind, text}` while it needs you, else null).
   Focus moving to a terminal of an item selects that item (null for a terminal that is no
   item's). A click on an item, a member or a worker row selects its item and pins it
   (`shared("agent-tower.pin")`, `{key, space}`): it stays selected through focus changes,
@@ -890,22 +815,14 @@ come from the app's program table.
 
 ## Built from
 
-- `mods/agent-tower/`: `main.js`, `model.js`, the views `board.js`, `timeline.js`,
-  `radar.js`, `watchlist.js`, and `adopt.js`, `marks.js` (shared marks), `perf.js`,
-  `mod.json` with `place: "none"` and the window overlay, `NOTICE`, `eye.svg`, the
-  `view-*.svg` icons, and the scripts `tower-new`, `tower-project`, `tower-adopt`, `tower-eye`.
-- Layouts `layouts/tower*.json`: `tower` (Herdr's `main` layout with the `sidebar-lists`
-  column holding a single block `{ "id": "tower", "content": { "mod": "agent-tower" } }`),
-  `tower-solo`, `tower-wide`, `tower-stack` (see the panel), `tower-work`, `tower-personal`,
-  `tower-investing` (areas' own windows, named by an area's `layout`), and `tower-window`,
-  the old whole-window layout: still understood, never switched to (the whole-window shape
-  now hides the sidebar column). Every one but `tower-window` has the stack `work-view` with
-  `tower-stage` and a `tower-viewbar` block, shown only when Views switch is "A bar above
-  the centre".
+- `mods/agent-tower/`: `main.js`, `model.js`, `adopt.js`, `marks.js` (shared marks), `perf.js`,
+  `mod.json` with `place: "none"` and the window overlay, `NOTICE`, `eye.svg`, and the scripts
+  `tower-new`, `tower-project`, `tower-eye`.
+- Layout `layouts/tower.json`: Herdr's `main` layout with the `sidebar-lists` column holding a
+  single block `{ "id": "tower", "content": { "mod": "agent-tower" } }`, the centre's stack
+  `work-view` holding `main`, and the panel's `tower-detail` column.
 - `keys.json`: `ctrl-s t` opens the window (`mod.open:agent-tower`), `ctrl-s /` searches,
-  `ctrl-s s` List, `ctrl-s o` Board, `ctrl-s g` Timeline, `ctrl-s r` Radar, `ctrl-s v`
-  Watchlist, `ctrl-s a` the next area, `ctrl-s m` flips the shown view between beside the
-  list and the whole window.
+  `ctrl-s a` shows the next area.
 - Tests: the `*.test.mjs` files in the item folder, run one at a time by `node test.mjs`.
 - `model.js` holds the pure functions (work items, groups, merging alike rows, repeat notes,
   the home machine, spaces, the close set, ages, machines, start bookkeeping);
@@ -957,17 +874,16 @@ come from the app's program table.
   does not write the file). A file that is not valid JSON gets a toast naming it, and the
   defaults: `{ areas: [{ id, label, machines?: [name], default?: true,
               eye?: { agent?: id, folder?: path, rules?: [text] } | false, taskRoot?: path,
-              layout?: name, views?: [view id], buttons?: [recipe id] }],
+              layout?: name }],
      agents: [{ id, label, argv: [..] }],
      roles: { eye?: id, lead?: id, worker?: id },
      recipes: [{ id, label, area, machine?: name, folder?: path, rules?: [text],
                  lead?: id, worker?: id, argv?: [..] (old files) }],
      taskRoot?: path (default "~/tasks"),
      projects?: [{ id, label, area, machine?: name, folder: path }],
-     doneSignal?: "dot" | "pulse" | "line" | "off",
      eye?: { folder?: path | null, rules?: [text] }, perf?: boolean }`.
-  An area's `layout` is its own window, `views` the views it offers (the first is where it
-  opens), `buttons` the recipes shown as buttons. The top-level `eye` defaults to no folder
+  An area's `layout` is its own window. Keys of older versions (`doneSignal`; an area's `views`,
+  `buttons`, `todo`) are ignored. The top-level `eye` defaults to no folder
   (`<tower folder>/eye/<area id>`) and no rules; `perf` defaults to false.
   Parsed by `model.parseConfig`: a part in the wrong shape falls back to its default and is
   named in a toast; `roles` fill in per role. Old files keep loading: `activities` and a
@@ -984,7 +900,7 @@ come from the app's program table.
   inbox, `cx.timer.every(2000)` for names, `cx.timer.every(1500)` only while a started task
   is still looking for its terminal.
 - With `"perf": true` in the settings the mod appends one line per render (`{at, view, ms,
-  elements}`; the list's and the stage's add `model`, the ms of the model passes inside, 0 when
+  elements}`; the list's adds `model`, the ms of the model passes inside, 0 when
   none ran, and `why`, what made the first run: `first`, `settings` or one of `model.PASS_WHY`;
   a list draw over 30 ms adds `parts`, each part's ms (`reads`, `model pass`, `bookkeeping`,
   `groups`, `rows`, `drawing`; `model pass` holds the check for a change too, so it is over 0
@@ -994,7 +910,8 @@ come from the app's program table.
   per command (`{at, what, ms}`) and per one-second tick over 300 ms late (`{at, what: "tick
   late", ms}`, the only sign that the app's thread was busy elsewhere) to
   `<tower folder>/perf.jsonl`, never terminal text; past 1 MiB the file moves to `perf.jsonl.1`. Herdr cuts a mod's render off
-  at 50 ms; `perf.test.mjs` fails a view projected over 25 ms on the Mac.
+  at 50 ms; `listperf.test.mjs` fails the list over its ceiling in QuickJS on a big made-up record
+  (about 7 ms projected on the Mac) or when it builds other than 2722 elements.
 - Herdr's reads (`terminals()`, `agents()`, `spaces()`, `panes()`, `machines()`,
   `focused()`, `layout()`, `shared(k)`) are read once per render: each render starts its
   own frame `{at, reads}`, and a frame is used only while younger than 100 ms. Outside a
@@ -1009,39 +926,20 @@ come from the app's program table.
   inbox, names, machines and reconnect, whose hc calls can hang), and a run clears it only
   while it is still its own, so a late finisher leaves a newer run's mark alone. The model
   pass works on its own copy of the change map; a value and what is derived from it go in
-  one assign, the derived part first; `track` and the recorder's step stay "owed" until
-  they publish, so a cut one is redone by the next. The lease keeper's chain starts again
+  one assign, the derived part first; `track` stays "owed" until it publishes, so a cut one
+  is redone by the next. The lease keeper's chain starts again
   once stuck longer than a lease, and `held()` is false while a step is pending past the
   lease. A loop that must live for good (the inbox watch, the keys) runs each body with
   `apart`, in a job of its own, and never awaits it. `finally` stays where it was: it
   still cleans up after an ordinary throw, which is not a cut. A frame or model pass found
   at a render's start or by the one-second tick was left by a cut: dropped and, with
   `"perf": true`, logged once as `{at, what: "render cut off", left, count, view, step}`:
-  `view` is `list`, `stage`, `stage <view id>` (cut inside that view) or `other` (a small copy),
-  `step` how far it got (`reads`, `model pass`, `drawing`, `view`; in the list one of its
-  parts), both kept in the frame itself; a cut list also has `parts` and `largest` so far and
-  `lastCheck`, how many ms into the draw its last checkpoint was (the cut came at about 50). Herdr's banner stays until the view draws again, so on each new cut every copy with a
-  clock (the list's and the stage's 250 ms ticks) asks for one redraw, at most once a second.
+  `view` is `list` or `other` (a small copy), `step` how far it got (`reads`, `model pass`,
+  `drawing`; in the list one of its parts), both kept in the frame itself; a cut list also has `parts` and `largest` so far and
+  `lastCheck`, how many ms into the draw its last checkpoint was (the cut came at about 50). Herdr's banner stays until the copy draws again, so on each new cut every copy with a
+  clock (each list copy's 250 ms tick) asks for one redraw, at most once a second.
   `cutoff.test.mjs` cuts runs off with Node's `vm` timeout, which skips `catch` and
   `finally` the same way, and stands an ordinary throw in where a job must stop half-way.
-- Timeline's rebuild keeps each lane's stretches the moment they are worked out, under its
-  inputs (events, live word, its gaps, past, rebuilt entry, the now-line's pixel), so a
-  rebuild cut off half-way leaves the next one less to do, and a first draw too big for one
-  frame ends after a few; a lane with nothing ongoing keeps its stretches across the
-  now-line's pixels (only its marks are drawn again). The map is pruned to the shown lanes
-  when a rebuild ends. A lane's stretches that reach into the span are cut by every gap of
-  its machine, before the span's start too, those under a pixel apart joined, in one pass
-  (`cutGaps`: a binary search per stretch); stretches that end before the start are left
-  whole, since that span neither draws nor counts them. So a stretch crossing the start is
-  the same piece in every span, and a kept lane serves only spans starting no earlier than
-  the one it was cut for. Only the span's gaps are drawn. An open gap (a machine not
-  answering) cuts to Infinity, not to now, so the cut list holds while now moves; its band
-  is drawn to the now-line. The cut lists are kept per machine and pixel size (the 32 used
-  last), so two views at different spans don't replace each other's. `gaps.test.mjs` cuts a first draw
-  over frames and checks no finished lane is worked out again; `perf.test.mjs` times
-  Timeline on two made-up records of a Mac that slept (175 lanes, 85 and 850 gaps): each
-  frame under the record's limit, a rebuild with its lanes kept under 50 ms, a first draw
-  under 2 and 4 budgets.
 - The row, group label, tree lines, status marks, fold chip, rail test, repeat notes,
   avatar colours, machine line (Copy, Connect) and menu are adapted from Herdr's `agents`,
   `spaces` and `menu` mods (Apache-2.0, see `NOTICE`).
@@ -1068,18 +966,16 @@ come from the app's program table.
 - `shared("agent-tower.area")` is the shown area. The docked list publishes it on load
   (once the settings are read) and when its area changes, and follows it when another copy
   moves it. Any copy that switches area through `goArea` publishes it too, the window
-  included: an area word in the header, a Line for several finishes, the whole window's area
-  chips, `ctrl-s a` (taken by the docked list, or by the stage while the list is hidden).
-  So does the copy that carries out a view's request (the docked list while it shows, else
-  the stage) when a task of another area is gone into or picked. The window starts on the
+  included: an area word in the header, `ctrl-s a` (taken by the docked list). So does the
+  docked list when a task of another area is gone into or picked (a toast, Details). The window starts on the
   shared area and does not follow it later. The panel does not read it: it shows whatever
   is selected.
 - Shared state lives under `agent-tower.*`: changes, changesV, seen, titles, selected, pin,
-  area, request, areaLeft, doneSignal, rowMark, viewSwitch, `choice.<name>`, hideText,
-  leadPick, warned, view (`{view, shape, back}`), areaMemory, arrive, baseLayout,
-  eyeStarting, compose, draft, folds, kept, moment, recorded, peeked, act, actor and a few
-  more `main.js` names. The inbox and recorder leases are the files `inbox.lease` and
-  `recorder.lease` in the tower dir, not shared keys.
+  area, request, areaLeft, hideText, leadPick, warned, areaMemory, arrive, baseLayout,
+  eyeStarting, compose, draft, folds, kept, peeked, act and a few more `main.js` names. Keys of
+  the removed views and switches (doneSignal, rowMark, viewSwitch, `choice.<name>`, view, moment,
+  recorded, actor, lastLayout) are no longer read. The inbox lease is the file `inbox.lease`
+  in the tower dir, not a shared key.
 - `tower-new` is run directly as `"$TOWER_NEW"`, so it must stay executable; it is plain `sh`
   and uses only `awk`, `date`, `mv`, `mkdir`, `tr`, `sleep` and `rm`. `tower-project` too
   (`"$TOWER_PROJECT"`), and `python3` to print the answer's text.
@@ -1143,10 +1039,8 @@ come from the app's program table.
 - At 221px no row prints a machine and titles keep about 16 characters; at 360px only rows
   away from the area's home name their machine; a blocked agent in the other area shows
   its red count.
-- With Work shown and ten background runs finishing in Personal, Dot shows one still dot
-  after "Personal", Pulse breathes and goes still 5 to 6 minutes after the newest finish,
-  Line shows "Personal · 10 done", and Off shows nothing; switching into Personal and
-  back clears each.
+- With Work shown and ten background runs finishing in Personal, one still dot shows after
+  "Personal"; switching into Personal and back clears it.
 - Picking another agent in the composer starts that agent (`hc get` shows its argv), with
   `task.lead` set.
 - Nothing starts an Eye but your click on the eye icon, and it is the shown area's. Started,
@@ -1175,8 +1069,8 @@ The column `tower-detail`, 340px (260–560), starts shown; the close box hides 
 
 - **Rules and surfaces:** its only two inner rules are the header's bottom border and the
   footer's top border; nothing inside the body draws a line. Space separates groups, and
-  only four things are filled: the Then card, a Needs you block, the Asks you card, and the
-  hover on a closed row.
+  only three things are filled: a Needs you block, the Asks you card, and the hover on a
+  closed row.
 - **One radius:** rows, worker lines, "+N more" and the blocks use 8px; the card itself is
   10px.
 - **One fade:** 0.7 (200ms), for what a machine that doesn't answer last said and for
@@ -1213,8 +1107,7 @@ Every "·" in the body is the same dot with 4px either side.
 Top to bottom:
 
 - **Header**, 42px:
-  - the task's mark (18px, as its list row shows it: its status mark, or under the list's
-    "agents" mark the number of agents working);
+  - the task's mark (18px, its status mark, as its list row shows it);
   - the title (the lead's `task.title`, else the sidebar's title, else its hc title), cut
     with an ellipsis, tooltip "<title> · Task <id> · <recipe> · <folder>": the lead's launch folder, or the one it
     runs in now once the panel's read on its machine found the launch folder gone (`read.py`
@@ -1252,24 +1145,7 @@ Top to bottom:
   lead · work-vps · work-vps doesn't answer".
 
   A click goes to the lead.
-- **Then card**, only while Timeline is the view and a stretch of this task was clicked
-  there (`shared("agent-tower.moment")`): first in the body, on `raised`, 8px padding and
-  corners, 12px above what follows.
-  - Line 1 (20px, 11, `dim`): "Then", and at the right "Back to now" (20px, 6px corners, on
-    `background`, hover `hover`), which clears the moment.
-  - Line 2: the state word, 13 medium ("Working" in `working`, "Waiting on you" in
-    `blocked`, "Done" in `done`, else `muted`), then in `dim` "· 05:36–08:26 · 2h" ("since
-    05:36 · 2h" for a stretch still going), "· lead" or the agent's name, "· <machine>".
-  - What it said then: a wait whole, wrapped by whole words, in `foreground`; anything else
-    as "Said: …" in `muted`. Left out with Hide text, and for a wait still open (its own
-    Needs you block says it).
-  - "You looked after 19m" ("Not looked at yet" for a wait nobody looked at), 11, `dim`.
-  - A stretch that ended: the last 16 lines of the screen kept where it ended, masked, in
-    JetBrains Mono 10.5/14 `muted` on `background` (8px padding, 6px corners, scrolling
-    sideways); "Reading…" while the file is read, "No screen kept", or "Text hidden". A
-    stretch still going shows no screen: the agent's own is live in the centre.
-  - The moment goes when Timeline is left, another task is selected, or "Back to now".
-- **Asks you card**, on `raised`, after the Then card and any Needs you blocks (else first in
+- **Asks you card**, on `raised`, after any Needs you blocks (else first in
   the body, 12px from the header rule).
   - It shows the question the list shows for the task (a lead's or sub-lead's `task.ask`)
     when that agent is not blocked.
@@ -1428,11 +1304,10 @@ Top to bottom:
 - **Area**: the panel shows whatever `shared("agent-tower.selected")` holds, in any area; it
   never reads the area.
 
-### The layouts
+### The layout
 
-Every `tower*.json` holds the panel. Seven put it in the column `tower-detail` at the end of
-the `work-body` row (after Herdr's `panel` where there is one); `tower-stack` puts it in the
-sidebar:
+`tower.json` holds the panel in the column `tower-detail` at the end of the `work-body` row,
+after Herdr's `panel`:
 
 ```json
 {"id": "tower-detail", "type": "column", "hidden": false, "size": {"px": 340}, "min": 260, "max": 560,
@@ -1440,57 +1315,8 @@ sidebar:
 ```
 
 Herdr's `panel-body` stack keeps only `files` and `changes`. The sidebar's "Details" runs
-`layout.show {id: "tower-detail"}` in each, `tower-stack` included.
-
-- `tower.json` and `tower-work.json` (Work's own window) are the same: the column beside
-  Herdr's `panel`.
-- `tower-personal.json`, Personal's window: no tab bar and no Herdr `panel`; the column
-  follows `work-view`.
-- `tower-investing.json`, the investing area's window: no Herdr `panel`; the centre is a
-  column with the Watchlist stage (`props: {stage: true, view: "watchlist"}`, 45%) above
-  `work-view` (55%), and the column is 320px.
-- `tower-window.json`, the old whole-window layout: the sidebar is hidden and holds only the
-  list; the centre is `tower-stage-column` (the 36px `tower-stage-bar` above `tower-stage`),
-  with the column beside it.
-- The four below differ as the table says.
-
-| Layout | Difference | Terminal card at a 1280px window |
-| --- | --- | --- |
-| `tower.json` | the column is independent of Files/Changes | about 640px alone, about 265px (30 columns) with Files |
-| `tower-solo.json` | `"props": {"solo": true}` on the block: the column and Herdr's panel take turns | about 640px with Details, about 615px with Files |
-| `tower-wide.json` | the column at 420px | about 560px alone, about 185px (20 columns) with Files |
-| `tower-stack.json` | no right column: Details sits in the sidebar under the list | the full width, about 990px (642 + the 340px column and its 8px gap); about 615px with Files, as `tower.json` with only Files open |
-
-How solo works:
-
-- Files or Changes opened while Details is open → Details closes.
-- Details opened while Files or Changes is open → Herdr's panel closes.
-
-The mod isn't drawn while its column is closed, so a 1s timer, only in this layout, forgets
-what it last saw once the column is closed. Herdr's tab bar reads the layout, so its Files
-and Changes buttons stay right.
-
-The trade-off: a space whose stored tab-bar choice is Files reopens Files on a switch, which
-closes Details. Showing Details then stores "no panel" for that space.
-
-**`tower-stack`** (an experiment) has no right column. In the sidebar column, after
-`sidebar-lists`, it adds:
-
-```json
-{"id": "tower-detail", "type": "column", "hidden": false, "size": {"px": 380}, "min": 120, "max": 640, "padding": 8,
- "children": [{"id": "tower-panel", "type": "block", "content": {"mod": "agent-tower-panel", "props": {"stack": true}}}]}
-```
-
-The list keeps the top part and Details the lower part, as a card 252px wide at the
-sidebar's default 268px. The panel sizes the column to what it holds, between 120 and 260px
-(`layout.resize`), so the list above keeps its Needs you group in sight.
-
-How it opens and closes:
-
-- It never opens or hides itself: × hides it and the list's "Details" shows it again.
-- The column starts visible, because a mod whose column has been hidden since the layout
-  loaded is never created, so it could not open itself.
-- If Herdr restores the layout with the column hidden, the first "Details" brings it back.
+`layout.show {id: "tower-detail"}`. The column is independent of Files and Changes: the
+terminal card is about 640px at a 1280px window alone, about 265px (30 columns) with Files.
 
 ### Narrower than 340px
 
@@ -1506,9 +1332,9 @@ described above. The budgets are:
 ### Built from
 
 - `mods/agent-tower-panel/`:
-  - `main.js`: drawing, read scheduling, solo.
+  - `main.js`: drawing, read scheduling.
   - `panel.js`: pure functions for the item, words, summaries, masking, `clip`, report
-    matching, the state line, the message, the ask, read timing and `soloHide`.
+    matching, the state line, the message, the ask and read timing.
   - `read.py`: the per-machine read. Its transcript finder is copied from agent-images'
     `extract.py`.
   - `mod.json`: `place: "none"`.
@@ -1565,9 +1391,3 @@ described above. The budgets are:
   - a 45-character branch;
   - three repos;
   - a worker with a long last sentence.
-- In `tower-solo`, Files closes Details and Details closes Files, in either order.
-- In `tower-stack`, with the stress fixture at the sidebar's default width:
-  - with nothing selected the column shrinks to 120px (the header and an empty body); a
-    selection grows it to fit, at most 260px;
-  - nothing clips;
-  - the same item at 340px in `tower.json` is unchanged.

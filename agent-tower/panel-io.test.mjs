@@ -74,30 +74,4 @@ const firstList = ended.after.lists.find((r) => r.at > 3000);
 assert.ok(firstList && firstList.at <= 17000, `a member gone from terminals(): ended members listed again: ${JSON.stringify(ended.after.lists)}`);
 assert.ok(ended.after.ended.includes(gone), "the card still has the worker that ended");
 
-// The kept screens: read once for every moment it holds; read again only for a screen it lacks, and
-// only after the recorder wrote (agent-tower.recorded).
-{
-  const fx = (globalThis.__fx = { fixture, files: { ...fixture.files }, shared: { "agent-tower.recorded": 1 }, props: {}, layout: {}, log: [], elements: 0, calls: 0 });
-  const { default: Panel } = await import("./mods/agent-tower-panel/main.js");
-  const p = new Panel();
-  const cx = { notify() {}, spawn: (f) => void Promise.resolve().then(() => f(cx)), focus_handle: () => ({}), timer: { every() {}, after() {} } };
-  p.init({}, cx);
-  const path = `${TOWER}/timeline/screens.json`;
-  const screens = JSON.parse(fixture.files[path]);
-  const [k1, k2] = Object.keys(screens);
-  const at = (screen) => ({ screen, to: 1 });
-  const reads = () => fx.log.filter((l) => l.what === "read timeline/screens.json").length;
-  assert.equal(p.screenOf(at(k1), cx), undefined, "reading");
-  for (let i = 0; i < 3; i++) await settle();
-  assert.equal(p.screenOf(at(k1), cx), screens[k1]);
-  assert.equal(p.screenOf(at(k2), cx), screens[k2], "another moment from the same file");
-  assert.equal(p.screenOf(at("t9@1"), cx), null, "not in the file, and the file has not changed");
-  assert.equal(reads(), 1);
-  fx.files[path] = JSON.stringify({ ...screens, "t9@1": "a new screen" });
-  fx.shared["agent-tower.recorded"] = 2;
-  assert.equal(p.screenOf(at("t9@1"), cx), undefined, "the recorder wrote: read again");
-  for (let i = 0; i < 3; i++) await settle();
-  assert.equal(p.screenOf(at("t9@1"), cx), "a new screen");
-  assert.equal(reads(), 2);
-}
 console.log("panel-io ok");

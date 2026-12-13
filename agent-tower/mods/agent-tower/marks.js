@@ -1,15 +1,10 @@
-// Marks, words and colours: the one place every view (list, Board, Timeline, the headers) draws
-// them from, so a lane, a card and a row never say a task's state differently.
+// Marks, words and colours: the one place the list and its headers draw them from, so a row and a
+// header never say a task's state differently.
 import { div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { workingCount, duration, KINDS } from "./model.js";
-
-export { KINDS, duration };
-
 // A row's word (model.rowWord) in Herdr's words, and the theme key of its colour.
 export const WORD = { blocked: "Needs you", stale: "Working", working: "Working", done: "Done", idle: "Idle" };
 export const BADGE = { blocked: "blocked", working: "working", stale: "working", done: "done", idle: "dim" };
-export const wordColor = (t, word) => t[BADGE[word]] ?? t.dim;
 // The more urgent of two words.
 export const RANK = { blocked: 4, done: 3, working: 2, stale: 2, idle: 1 };
 
@@ -28,15 +23,8 @@ export function statusMark(t, word) {
 // The mark in a 14px column, as at the right of a row.
 export const markSlot = (t, word) => h_flex().w(14).flex_none().justify_center().child(statusMark(t, word));
 
-// What stands at the left of a task (18px): variant "state", its mark; "agents", how many of its
-// agents work right now, on a working-tinted tile, in place of the spinner. A task that needs you,
-// or with none working, shows its mark: a number is never red and never counts idle agents.
-export function rowMark(t, item, word, variant = "state") {
-  const n = variant === "state" ? 0 : workingCount(item);
-  if (variant === "state" || word === "blocked" || !n) return h_flex().size(18).flex_none().items_center().justify_center().child(statusMark(t, word));
-  return h_flex().size(18).flex_none().rounded(5).bg(t.working + "26").items_center().justify_center()
-    .text_size(10.5).font_bold().text_color(t.working).child(String(n));
-}
+// What stands at the left of a task (18px): its mark.
+export const rowMark = (t, word) => h_flex().size(18).flex_none().items_center().justify_center().child(statusMark(t, word));
 
 // The agent's icon from the app's program table: a one-colour glyph or a picture.
 export function programIcon(p, size, color) {
