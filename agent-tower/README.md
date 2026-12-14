@@ -163,6 +163,8 @@ The Eye on Codex, leads on Opus, workers on Sonnet:
 - A row is a task, on every machine it runs on. Click it to select it (Details follows);
   click its lead or a worker under it to open that terminal. Right-click for Details, Pin to
   the top, Rename, New lead, Restart lead, End.
+- Right-click the Idle, Earlier or Done header to end every task in it, after one question that
+  counts them, their agents and plain shells. Working and Needs you have no such menu.
 - A task's shell (`task.role=shell`) without a tab of its own (started with `hc run`, or parked: no
   `herdr.space` label, or an empty one) is listed under the task after the workers, and in Details
   under "Shells". A shell in a tab has no row. In a task with no live lead, Details lists its shells

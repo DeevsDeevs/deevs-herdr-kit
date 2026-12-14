@@ -4,7 +4,7 @@
 // started by hand; and both scripts' requests and answers through a made-up inbox.
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, writeFileSync, renameSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, writeFileSync, renameSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as model from "./mods/agent-tower/model.js";
@@ -139,8 +139,17 @@ assert.equal(model.eyeStatusText(config, eyes, (a) => a === "Personal"), "Work: 
 assert.equal(model.eyeStatusText(config, old), "Work: none\nPersonal: none\nInvesting: no Eye (eye: false)");
 
 // ── The scripts: each writes its request to the inbox, prints the answer's text, exits 0 or 1. ──
-async function script(name, args, answer, env = {}) {
+// A Tower list holds the inbox's lease (it rewrites inbox.lease every 10 s). age: how many seconds ago
+// it was written; renewAfter: ms after the start at which a list writes it again.
+const leaseAt = (dir, text, age = 0) => {
+  writeFileSync(join(dir, "inbox.lease"), text);
+  const at = new Date(Date.now() - age * 1000);
+  utimesSync(join(dir, "inbox.lease"), at, at);
+};
+async function script(name, args, answer, env = {}, lease = JSON.stringify({ id: "list", at: Date.now() }), age = 0, renewAfter = null) {
   const dir = mkdtempSync(join(tmpdir(), `${name}-`));
+  leaseAt(dir, lease, age);
+  if (renewAfter != null) setTimeout(() => leaseAt(dir, JSON.stringify({ id: "list", at: Date.now() })), renewAfter);
   const child = spawn(new URL(`./mods/agent-tower/${name}`, import.meta.url).pathname, args, { env: { ...process.env, AGENT_TOWER_DIR: dir, TOWER_AREA: "", ...env } });
   let out = "";
   child.stdout.on("data", (d) => (out += d));
@@ -174,6 +183,27 @@ for (const args of [["--yours", "work-lead", "w"], ["--title", "", "work-lead", 
   const r = spawnSync(new URL("./mods/agent-tower/tower-new", import.meta.url).pathname, args, { env: { ...process.env, AGENT_TOWER_DIR: dir } });
   assert.deepEqual([r.status, String(r.stderr).startsWith("usage: tower-new [--title"), readdirSync(dir)], [2, true, []], args.join(" "));
 }
+// No list reads the inbox (no lease, or none rewritten for 30 s): each looks again for TOWER_LEASE_WAIT
+// seconds (12 by default; 1 here), then says so and leaves no request.
+for (const [name, args] of [["tower-new", ["work-lead", "w"]], ["tower-project", ["ls"]], ["tower-eye", []]]) {
+  for (const old of [false, true]) {
+    const dir = mkdtempSync(join(tmpdir(), `${name}-`));
+    if (old) leaseAt(dir, JSON.stringify({ id: "list", at: Date.now() - 31e3 }), 31);
+    const t0 = Date.now();
+    const r = spawnSync(new URL(`./mods/agent-tower/${name}`, import.meta.url).pathname, args, { env: { ...process.env, AGENT_TOWER_DIR: dir, TOWER_AREA: "", TOWER_LEASE_WAIT: "1" }, encoding: "utf8", timeout: 5000 });
+    assert.deepEqual([r.status, readdirSync(join(dir, "inbox"))], [1, []], `${name}${old ? ", old lease" : ""}`);
+    assert.match(r.stdout + r.stderr, /Agent Tower is not showing in Herdr on this computer/);
+    assert.ok(Date.now() - t0 >= 1000, `${name} looked again before refusing`);
+  }
+  // A lease 25 s old (between renewals, or a reload's next copy) is a list showing: the request goes.
+  const fresh = await script(name, args, { ok: true, text: "done" }, {}, JSON.stringify({ id: "list", at: Date.now() - 25e3 }), 25);
+  assert.deepEqual([Boolean(fresh.request), fresh.code], [true, 0], `${name}, lease 25 s old`);
+  // A stale lease written again while it looks (a wake from sleep, a cut renewal redone): the request goes.
+  const woke = await script(name, args, { ok: true, text: "done" }, { TOWER_LEASE_WAIT: "4" }, JSON.stringify({ id: "list", at: Date.now() - 40e3 }), 40, 1500);
+  assert.deepEqual([Boolean(woke.request), woke.code], [true, 0], `${name}, lease renewed while it looks`);
+}
+// A list that just closed (null, written now): the next copy takes the requests, so it waits.
+assert.equal((await script("tower-eye", [], { ok: true, text: "Work: none" }, {}, "null")).code, 0);
 const e3 = await script("tower-eye", ["end"], { ok: false, why: "no" });
 assert.deepEqual([e3.request.eye, e3.code], [{ do: "end" }, 1]);
 for (const [name, args] of [["tower-eye", ["stop"]], ["tower-eye", ["--area"]]]) {
