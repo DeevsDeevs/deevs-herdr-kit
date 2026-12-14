@@ -21,6 +21,20 @@ while [ $# -gt 0 ]; do
 done
 dir="${AGENT_TOWER_DIR:-$HOME/.config/agent-tower}"
 mkdir -p "$dir/inbox" "$dir/outbox" || exit 1
+# A docked list rewrites inbox.lease at least every 15 s (a closing one writes null, the next copy takes
+# it within 10 s; a reload's copy within 25 s). Older than 30 s, or missing: look again each second for
+# 12 s (TOWER_LEASE_WAIT) before answering that no list reads the inbox. 12 s covers a wake from sleep
+# (the first tick after it, within 5 s) and a cut-off renewal (written again at most 40 s after the
+# last write, 10 s past the 30), with 2 s to spare; still quicker than the 25 s wait.
+i=0
+while :; do
+  at=$(stat -c %Y "$dir/inbox.lease" 2>/dev/null || stat -f %m "$dir/inbox.lease" 2>/dev/null)
+  case "$at" in '' | *[!0-9]*) at=0 ;; esac
+  [ $(($(date +%s) - at)) -lt 30 ] && break
+  [ $i -lt "${TOWER_LEASE_WAIT:-12}" ] && { sleep 1; i=$((i + 1)); continue; }
+  echo 'Agent Tower is not showing in Herdr on this computer, so nothing was done.' >&2
+  exit 1
+done
 esc() {
   printf '%s' "$1" | awk 'BEGIN { ORS = "" } { gsub(/\\/, "\\\\"); gsub(/"/, "\\\""); gsub(/\t/, "\\t"); gsub(/\r/, "\\r"); if (NR > 1) printf "\\n"; print }'
 }

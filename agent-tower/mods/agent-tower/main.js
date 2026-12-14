@@ -415,6 +415,19 @@ async function silentNow(addresses) {
 const silentWords = (names, what) => `${names.join(", ")} ${names.length === 1 ? "does" : "do"} not answer; nothing was ${what}.`;
 
 // Close on a merged row reaches every member.
+// "End these 12 tasks (30 agents, 2 shells)?": a group's question names its plain shells and
+// counts only live terminals (the ended ones it removes are not agents).
+const groupQuestion = (tasks, addresses, terms) => {
+  const asked = new Set(addresses);
+  const live = terms.filter((t) => asked.has(t.address) && t.state === "live");
+  const shells = live.filter((t) => t.labels?.["task.role"] === "shell").length;
+  const agents = live.length - shells;
+  return `End these ${tasks} tasks (${agents} agent${agents === 1 ? "" : "s"}${shells ? `, ${shells} shell${shells === 1 ? "" : "s"}` : ""})?`;
+};
+const ENDS_GROUP = new Set(["idle", "earlier", "done"]);
+// A group End never takes a task with anything working, blocked or waiting on the person (a task
+// whose lead ended while a worker waits on a prompt sits in Idle with top "blocked").
+const endsInGroup = (i) => !model.needOf(i) && i.top !== "working" && i.top !== "blocked";
 const closeAll = (keys, terms) => [...new Set(keys.flatMap((k) => model.closeSet(k, terms)))].sort();
 
 // An agent with a pane is shown in place; one without (a worker started with hc run) opens in
@@ -1500,12 +1513,18 @@ export default class AgentTasks extends View {
   // items, and none at all if any of their machines does not answer (never half a task).
   closeItem(request, cx) {
     const still = new Set(closeAll(request.keys, terminals()));
-    const addresses = request.addresses.filter((a) => still.has(a));
+    let addresses = request.addresses.filter((a) => still.has(a));
     cx.spawn(async (cx) => {
       const silent = await silentNow(addresses);
       if (silent.length) {
         notify({ title: "Nothing was ended", body: silentWords(silent, "ended"), level: "error" });
         return;
+      }
+      // A group End: a task that turned working, blocked or needing you since the question is kept.
+      if (request.group) {
+        const keep = new Set((this.items ?? []).filter((i) => request.keys.includes(i.key) && !endsInGroup(i))
+          .flatMap((i) => model.closeSet(i.key, terminals())));
+        addresses = addresses.filter((a) => !keep.has(a));
       }
       for (const address of addresses) {
         cx.spawn(async (cx) => {
@@ -1571,17 +1590,18 @@ export default class AgentTasks extends View {
   // leftOnly: the Left over group's menu, which only ends those agents.
   // leftOf: whose left-overs these are (an item's key, or null for the Left over group of
   // the shown area), so the question can count them again.
-  openItemMenu(items, rowKey, cx, leftOnly = false, leftOf = null, noRename = false) {
-    const space = leftOnly ? null : items[0].space?.id ?? null;
+  // group: a group header's menu, which only ends its items.
+  openItemMenu(items, rowKey, cx, leftOnly = false, leftOf = null, noRename = false, group = false) {
+    const space = leftOnly || group ? null : items[0].space?.id ?? null;
     this.menuFor = rowKey;
     // From a render (the act channel) there is no cx to notify: the popup opens all the same.
     cx?.notify();
     openOverlay({ mod: "agent-tower", kind: "popup", width: 250, height: 324, props: {
-      menu: true, from: this.id, keys: items.map((i) => i.key), space, rail: narrow() || noRename, leftOnly,
+      menu: true, from: this.id, keys: items.map((i) => i.key), space, rail: narrow() || noRename, leftOnly, group,
       leftOf, area: this.shownArea()?.id, areas: this.config.areas,
       // Move to project: the projects of the task's area, and the one it is in.
-      projects: leftOnly || items.length !== 1 ? [] : model.areaProjects(this.config, items[0].area).map((x) => ({ id: x.id, label: x.label })),
-      project: leftOnly ? null : model.projectOf(items[0]),
+      projects: leftOnly || group || items.length !== 1 ? [] : model.areaProjects(this.config, items[0].area).map((x) => ({ id: x.id, label: x.label })),
+      project: leftOnly || group ? null : model.projectOf(items[0]),
     } });
   }
 
@@ -2871,7 +2891,12 @@ export default class AgentTasks extends View {
       const { g, entries } = part;
       const extra = g.id === "working" ? loosePending : [];
       if (g.id === "earlier" && !this.folded.has(this.foldId("earlier"))) earlierAt = rows.length;
-      rows.push(this.groupHeader(t, g, g.items.length + extra.length, rows.length === 0));
+      // Idle, Earlier and Done: a right-click ends the whole group, after one question.
+      rows.push(this.groupHeader(t, g, g.items.length + extra.length, rows.length === 0,
+        ENDS_GROUP.has(g.id) ? (cx) => {
+          const ends = g.items.filter(endsInGroup);
+          if (ends.length) this.openItemMenu(ends, `group:${g.id}`, cx, false, null, false, true);
+        } : null));
       if (this.folded.has(this.foldId(g.id))) continue;
       rows.push(...extra.map((p) => this.pendingRow(t, p)));
       const cut = g.id === "done" && entries.length > DONE_SHOWN;
@@ -3377,6 +3402,7 @@ export default class AgentTasks extends View {
       this.ask(cx, left.map((i) => i.key), true);
     } });
     if (p.leftOnly) return items.length ? [endLeft(items, p.leftOf)] : [];
+    if (p.group) return items.length ? [{ label: items.length > 1 ? `End all ${items.length}…` : "End task…", icon: "x", act: (cx) => this.ask(cx) }] : [];
     return [
       ...(one ? [{ label: "Details", icon: "panel-right", act: () => this.details(one) }] : []),
       // Herdr's word: a look at the lead without going in (a click into the task opens it as a tab).
@@ -3475,6 +3501,21 @@ export default class AgentTasks extends View {
         return;
       }
     }
+    // A group: a task that started working, is blocked or now needs you is left out, and the question
+    // asked again.
+    if (props().group) {
+      const keys = this.menuItems().filter(endsInGroup).map((i) => i.key);
+      if ([...keys].sort().join("\n") !== [...this.closeKeys].sort().join("\n")) {
+        this.closeKeys = keys;
+        this.asking = closeAll(keys, terminals());
+        if (!this.asking.length) {
+          notify({ title: "Nothing was closed", body: "Those tasks are working or gone.", level: "warning" });
+          closeOverlay(props().overlay);
+        }
+        cx.notify();
+        return;
+      }
+    }
     const now = closeAll(this.closeKeys, terminals());
     if (!now.length) {
       notify({ title: "Nothing was closed", body: "That item is gone from the list.", level: "warning" });
@@ -3482,7 +3523,7 @@ export default class AgentTasks extends View {
     } else if (now.join("\n") !== this.asking.join("\n")) {
       this.asking = now;
       cx.notify();
-    } else this.checkMachines(cx, now, () => this.request({ action: "close", keys: this.closeKeys, addresses: now }));
+    } else this.checkMachines(cx, now, () => this.request({ action: "close", keys: this.closeKeys, addresses: now, group: Boolean(props().group) }));
   }
 
   // "New space on…": this computer and each connected machine, Herdr's words.
@@ -3670,16 +3711,17 @@ export default class AgentTasks extends View {
       ? [{ label: "Close", act: () => closeOverlay(p.overlay) }]
       : confirming
         ? [{ label: this.left ? (n === 1 ? "Keep it" : "Keep them") : "Keep running", act: () => closeOverlay(p.overlay) },
-          { label: n === 1 ? "End it" : this.left ? `End ${n} agents` : `End all ${n}`, act: (cx) => this.confirmClose(cx), danger: true }]
+          { label: p.group && this.closeKeys.length > 1 ? `End all ${this.closeKeys.length}` : n === 1 ? "End it" : this.left ? `End ${n} agents` : `End all ${n}`, act: (cx) => this.confirmClose(cx), danger: true }]
         : this.menuActions();
     // In lead and worker words; a merged row counts its agents.
     // A task is named by its title (rule 10: the question says which task, not "this agent").
-    const task = !this.left && p.keys.length === 1 && confirming ? this.menuItems()[0] : null;
+    const task = !this.left && this.closeKeys.length === 1 && confirming ? this.menuItems().find((i) => i.key === this.closeKeys[0]) : null;
     const named = task?.taskId ? model.titleOf(task) : null;
     const short = named && [...named].length > 30 ? `${[...named].slice(0, 29).join("")}…` : named;
     const question = this.silent
       ?? (this.left ? (n === 1 ? "End this agent?" : `End these ${n} agents?`)
         : this.leadGone != null ? `End ${short ? `${short}'s` : "its"} ${n} worker${n === 1 ? "" : "s"}?`
+        : p.group && confirming && this.closeKeys.length > 1 ? groupQuestion(this.closeKeys.length, this.asking, terminals())
         : short ? `End ${short}?`
         : n === 1 ? "End this agent?"
           : p.keys.length > 1 ? `End these ${n} agents?`

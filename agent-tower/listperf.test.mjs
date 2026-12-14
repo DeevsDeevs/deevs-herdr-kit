@@ -23,8 +23,9 @@ if (!qjs) {
 // above the ceilings it had before (3.3).
 const CEILING = { "list, nothing new": 3.3, "list, a terminal changes": 5.2, "projects, nothing new": 3.3, "projects, a terminal changes": 5.2 };
 // The builder calls of a list without projects: 2743 before projects were built, 2722 since the views
-// were removed (the header's views icon, 21 calls, is gone; nothing else changed).
-const CALLS = 2722;
+// were removed (the header's views icon, 21 calls, is gone; nothing else changed), 2723 with the group
+// End (the right-click on the record's one Idle, Earlier or Done header).
+const CALLS = 2723;
 const MAC = 2.45;
 const root = mkdtempSync(join(tmpdir(), "tower-listperf-"));
 let rows;

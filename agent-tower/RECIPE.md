@@ -132,7 +132,14 @@ One column on `chrome`, 13px text, in the vocabulary of Herdr's shipped `agents`
   **Done** (`done`), **Working** (`working`), **Idle** (`dim`), **Earlier** (`dim`),
   **Spaces** (`dim`), then **Left over** (`dim`). A group label: 24px, 11px medium, the
   count after it in `dim`, 10px above it (none above the first); a click folds the group
-  (a `chevron-right` shows while folded). Spaces and Left over start folded; Earlier starts
+  (a `chevron-right` shows while folded). A right-click on Idle, Earlier or Done opens the
+  item menu for the group's tasks that have nothing working, blocked or waiting on you (a task
+  whose lead ended while a worker waits on a prompt sits in Idle and is left out), with only "End
+  all N…" ("End task…" for one); its question is "End these 12 tasks (30 agents, 2 shells)?"
+  (live terminals only; shells: those labelled `task.role=shell`, named only when there are any)
+  with "Keep running" and "End all 12". "End all" leaves out a task that turned working, blocked or
+  needing you meanwhile and asks again; the docked list leaves such a task out once more just
+  before it ends the rest. A project's tasks have no group headers, so no such menu. Needs you and Working get none. Spaces and Left over start folded; Earlier starts
   open (one fold per area). Folds and opens are kept in shared state, so an area switch keeps
   them. Earlier: one 24px line per task, newest first, nothing under it. Done shows at most 5 rows, then a 26px "N more" row in `dim` at the
   sub-row inset that shows the rest ("Show fewer" folds them again).
@@ -567,7 +574,12 @@ come from the app's program table.
   on wrong usage. A title that is only spaces is refused, "the title is empty". The docked copy (never a window) watches the inbox with `watchFolder`,
   scans it at start and on a 5 s tick, and acts only while it holds the lease file
   `<tower dir>/inbox.lease` (`model.leaseKeeper`; renewed every 10 s, free 20 s after the
-  last renewal, a copy without it tries every 10 s, released when the copy closes). The
+  last renewal, a copy without it tries every 10 s, released when the copy closes). The three
+  scripts look at `inbox.lease` before writing anything (its file time: a closing copy writes
+  `null`, and the next copy takes it within 10 s). Missing or last written 30 s ago or more, they
+  look again each second for 12 s (`TOWER_LEASE_WAIT`), long enough for a wake from sleep (the
+  first tick, within 5 s) and a cut-off renewal (written again at most 40 s after the last write),
+  then answer "Agent Tower is not showing in Herdr on this computer", nothing started. The
   tower dir holds `config.json`, `inbox/`, `outbox/`, `inbox.lease`, `bin/` (workers'
   scripts), `eye/<area id>/` and `perf.jsonl`. Older versions left `recorder.lease`,
   `use.jsonl`, `use.md` and `timeline/` there; nothing reads them now. The inbox and outbox are created 0700, and narrowed to 0700 when
@@ -977,7 +989,8 @@ come from the app's program table.
   recorded, actor, lastLayout) are no longer read. The inbox lease is the file `inbox.lease`
   in the tower dir, not a shared key.
 - `tower-new` is run directly as `"$TOWER_NEW"`, so it must stay executable; it is plain `sh`
-  and uses only `awk`, `date`, `mv`, `mkdir`, `tr`, `sleep` and `rm`. `tower-project` too
+  and uses only `awk`, `date`, `mv`, `mkdir`, `tr`, `sleep`, `rm` and `stat` (GNU `-c %Y`,
+  else BSD `-f %m`). `tower-project` too
   (`"$TOWER_PROJECT"`), and `python3` to print the answer's text.
 - A copy that reloads hands the inbox over through the lease file: released on close,
   otherwise free 20 s after its last renewal (renewed every 10 s).

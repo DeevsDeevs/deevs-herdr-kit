@@ -8,12 +8,32 @@ const note = (what) => fx().log?.push({ what, at: Date.now() });
 
 const el = () => {
   fx().elements++;
+  if (fx().rights) return spy();
   const self = new Proxy({}, {
     get(_, k) {
       if (k === "then") return undefined;
       return (...a) => {
         fx().calls++;
         if (k === "id") fx().ids?.push(a[0]);
+        if (k === "when") return a[0] ? a[1](self) : self;
+        return self;
+      };
+    },
+  });
+  return self;
+};
+// With globalThis.__fx.rights (an object) and texts (an array), for tests and never in a timed run:
+// each element's right-click handler by its id, and every string child.
+const spy = () => {
+  let id;
+  const self = new Proxy({}, {
+    get(_, k) {
+      if (k === "then") return undefined;
+      return (...a) => {
+        fx().calls++;
+        if (k === "id") id = a[0];
+        if (k === "on_mouse_down" && a[0] === "right") fx().rights[id] = a[1];
+        if (k === "child" && typeof a[0] === "string") fx().texts?.push(a[0]);
         if (k === "when") return a[0] ? a[1](self) : self;
         return self;
       };
@@ -75,7 +95,10 @@ export const notify = (n) => {
   (fx().notes ??= []).push(n);
   note("notify");
 };
-export const openOverlay = () => note("openOverlay");
+export const openOverlay = (o) => {
+  fx().overlays?.push(o);
+  note("openOverlay");
+};
 export const closeOverlay = () => null;
 export const run = (cmd) => note(`run ${cmd}`);
 
