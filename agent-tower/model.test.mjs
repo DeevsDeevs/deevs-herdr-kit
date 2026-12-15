@@ -243,7 +243,15 @@ const skillFile = process.env.TOWER_SKILL_FILE ?? `${process.env.HOME}/.agents/s
 assert.equal(model.REPORT, "node ~/.agents/skills/tower/tower.mjs report");
 if (existsSync(skillFile)) {
   const skillText = readFileSync(skillFile, "utf8").replace(/`/g, "").replace(/\s+/g, " ");
-  for (const words of ["node ~/.agents/skills/tower/tower.mjs <command>", "tower report", "tower handover", "## Eye"]) assert.ok(skillText.includes(words), `skill: ${words}`);
+  for (const words of ["node ~/.agents/skills/tower/tower.mjs", "tower report"]) assert.ok(skillText.includes(words), `skill: ${words}`);
+  // A single guide on older machines, or separate guides linked from the entry point.
+  const role = (name) => {
+    const file = name.toLowerCase() + ".md";
+    return skillText.includes(`[${name}](${file})`) ? readFileSync(skillFile.replace(/SKILL\.md$/, file), "utf8") : skillText;
+  };
+  assert.match(role("Lead"), /tower handover/);
+  assert.match(role("Eye"), /#+ Eye\b/);
+  assert.match(role("Eye"), /tower tasks/);
   const command = skillFile.replace(/SKILL\.md$/, "tower.mjs");
   if (existsSync(command)) for (const c of ["report", "handover", "spawn", "wait", "ask", "tasks"]) assert.ok(readFileSync(command, "utf8").includes(`${c}`), `tower.mjs: ${c}`);
 }

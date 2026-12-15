@@ -11,6 +11,7 @@ import { hc as hostHc, exec as hostExec, run as hostRun, notify, knownAgents, te
 import * as model from "./model.js";
 import * as perf from "./perf.js";
 import * as adopt from "./adopt.js";
+import * as workers from "./end-workers.js";
 // Built through perf.js, so a render's elements are counted for the perf log.
 import { div, svg, image, v_flex, h_flex } from "./perf.js";
 
@@ -522,6 +523,16 @@ function whereOf(address) {
     t: terms.find((x) => x.address === address) ?? null, status: listed.get(address) ?? terms.find((x) => x.address === address)?.status ?? null };
 }
 
+// Outside the render cache, including after a cut-off frame.
+function workerView() {
+  const focus = hostFocused();
+  return { terms: hostTerminals(), machines: hostMachines(), protectedAddresses: new Set([
+    focus?.terminal, focus?.shown, focus?.agent, hostShared(PEEKED),
+    ...hostPanes().map((p) => p.terminal), ...hostAgents().filter((a) => a.pane || a.pinned || a.focused || a.status !== "done").map((a) => a.address),
+    ...(hostShared(KEPT) ?? []).map((k) => k.address),
+  ]) };
+}
+
 export default class AgentTasks extends View {
   init(_props, cx) {
     this.h = cx.focus_handle();
@@ -714,6 +725,7 @@ export default class AgentTasks extends View {
 
   // The lookup and labelling stop with the view; label what can be found now, warn about the rest.
   async close() {
+    if (this.review) this.cancelWorkerReview();
     perfLog.flush();
     // A peek that closes is no longer what is shown.
     if (props()?.peekBar && shared(PEEKED) === props().peekBar) setShared(PEEKED, null);
@@ -1596,7 +1608,8 @@ export default class AgentTasks extends View {
     this.menuFor = rowKey;
     // From a render (the act channel) there is no cx to notify: the popup opens all the same.
     cx?.notify();
-    openOverlay({ mod: "agent-tower", kind: "popup", width: 250, height: 324, props: {
+    const task = !group && !leftOnly && items.length === 1 && items[0].taskId;
+    openOverlay({ mod: "agent-tower", kind: "popup", width: task ? 336 : 250, height: task ? 370 : 324, props: {
       menu: true, from: this.id, keys: items.map((i) => i.key), space, rail: narrow() || noRename, leftOnly, group,
       leftOf, area: this.shownArea()?.id, areas: this.config.areas,
       // Move to project: the projects of the task's area, and the one it is in.
@@ -3372,6 +3385,7 @@ export default class AgentTasks extends View {
     const p = props();
     this.at = p.signal ? 0
       : p.agentPick ? Math.max(0, p.agents.findIndex((a) => a.id === p.current)) : 0;
+    this.review = null;
     this.asking = null; // the addresses "Close" would end, as counted for the question
     this.leadGone = null; // the ended lead's address when the task's lead is gone ("" if unknown)
     this.silent = null; // "<machine> does not answer; nothing was ended", in place of the question
@@ -3427,6 +3441,9 @@ export default class AgentTasks extends View {
       } }] : []),
       // Not a task yet (an agent's own row, a space with only shells): its space becomes one (adopt.js).
       ...(p.space && (p.shellSpace || (one && !one.taskId)) ? [{ label: "Make a task", icon: "plus", act: () => this.request({ action: "adopt", space: p.space }) }] : []),
+      ...(p.keys.length === 1 && one?.taskId && !one.leadGone ? [{
+        label: "End finished workers…", icon: "x", act: (cx) => this.reviewWorkers(one, cx),
+      }] : []),
       // Herdr's words: "End" for terminals and what they started ("Close" is for spaces and panes).
       ...(items.length ? [{ label: one?.taskId ? "End task…" : items.length > 1 ? `End all ${items.length}…` : "End agent…", icon: "x", act: (cx) => this.ask(cx) }] : []),
       ...(one?.leftOvers.length ? [endLeft(one.leftOvers, one.key)] : []),
@@ -3450,6 +3467,111 @@ export default class AgentTasks extends View {
     const p = props();
     setShared(REQUEST, { from: p.from, keys: p.keys, ...fields });
     closeOverlay(p.overlay);
+  }
+
+  // This popup owns the review. Dismissing it invalidates any pending checks and the next end.
+  cancelWorkerReview() {
+    const r = this.review;
+    this.review = null;
+    if (r.inFlight) notify({ title: "Worker cleanup stopped", level: "warning", body: `${r.inFlight} end unconfirmed. ${r.ended} ended.` });
+    else if (r.ended) notify({ title: `Stopped after ending ${r.ended} of ${r.page.length} workers` });
+  }
+
+  reviewWorkers(item, cx) {
+    if (this.review) return;
+    try {
+      const pool = workers.candidates(item.taskId, workerView());
+      this.workerPage({ ...pool, title: model.titleOf(item) }, 0, cx);
+    } catch (e) {
+      notify({ title: "Nothing was ended", body: e.message, level: "warning" });
+      closeOverlay(props().overlay);
+    }
+  }
+
+  workerPage(pool, offset, cx) {
+    const page = pool.workers.slice(offset, offset + workers.PAGE);
+    const review = this.review = { ...pool, offset, page, at: Date.now(), ended: 0, busy: "Checking workers…" };
+    this.at = 0;
+    cx.notify();
+    if (!page.length) {
+      review.busy = "No eligible finished workers";
+      return;
+    }
+    const io = { view: workerView, exec, current: () => this.review === review,
+      script: () => readTextFile(`${appHome()}/mods/agent-tower/worker-owner.py`) };
+    const overlay = props().overlay;
+    const finish = (error) => {
+      if (!io.current()) return;
+      this.review = null;
+      notify({ title: review.ended ? `Ended ${review.ended} of ${review.page.length} workers` : "No ends confirmed",
+        ...(error ? { level: "warning", body: error.message } : {}) });
+      closeOverlay(overlay);
+    };
+    cx.spawn(async (cx) => {
+      try {
+        review.page = await workers.verify(review, page, io, true);
+        review.busy = null;
+        cx.notify();
+      } catch (e) { finish(e); }
+    });
+    review.confirm = (cx) => {
+      if (review.busy || !review.page.length || !io.current()) return;
+      review.busy = "Rechecking workers…";
+      this.at = 0;
+      cx.notify();
+      cx.spawn(async (cx) => {
+        try {
+          await workers.verify(review, review.page, io);
+          // Give a just-submitted turn hc's usual five seconds to start. Recheck each worker after.
+          cx.timer.after(5000, (cx) => {
+            if (!io.current()) return;
+            review.ending = true;
+            review.busy = "Ending workers…";
+            cx.notify();
+            cx.spawn(async () => {
+              try {
+                await workers.endWorkers(review, review.page, io);
+                finish();
+              } catch (e) { finish(e); }
+            });
+          });
+        } catch (e) { finish(e); }
+      });
+    };
+  }
+
+  renderWorkerReview(t) {
+    const r = this.review;
+    const overlay = props().overlay;
+    const cancel = () => {
+      if (this.review !== r) return;
+      this.cancelWorkerReview();
+      closeOverlay(overlay);
+    };
+    const actions = [{ label: r.ending ? "Stop" : r.busy && r.page.length ? "Cancel" : "Keep running", act: cancel }];
+    const end = r.offset + workers.PAGE;
+    if (!r.busy) {
+      if (r.offset) actions.push({ label: "Previous", act: (cx) => this.workerPage(r, r.offset - workers.PAGE, cx) });
+      if (end < r.workers.length) actions.push({ label: "Next", act: (cx) => this.workerPage(r, end, cx) });
+      if (r.page.length) actions.push({ label: `End ${r.page.length}`, act: r.confirm, danger: true });
+    }
+    const pages = Math.ceil(r.workers.length / workers.PAGE);
+    const question = r.page.length ? "End finished workers?" : "No eligible finished workers";
+    return v_flex().id("at-worker-review").track_focus(this.h).w_full().p(7).bg(t.popover).text_color(t.foreground).text_size(12)
+      .on_key_down((e, cx) => {
+        if (e.key === "escape") return cancel();
+        if (e.key === "enter") return actions[this.at]?.act(cx);
+        if (e.key === "down" || e.key === "right") this.at = (this.at + 1) % actions.length;
+        else if (e.key === "up" || e.key === "left") this.at = (this.at + actions.length - 1) % actions.length;
+        else return;
+        cx.notify();
+      })
+      .child(div().px(5).h(20).font_medium().truncate().child(r.title))
+      .child(div().px(5).h(22).text_color(t.muted).child(r.busy ?? (pages > 1 ? `${question}  ·  ${r.offset / workers.PAGE + 1} / ${pages}` : question)))
+      .when(!r.busy, (el) => el.children(r.page.map((w) => h_flex().px(5).h(22).gap(8).items_center()
+        .child(div().flex_none().text_size(w.address.length > 30 ? 10 : 12).child(w.address))
+        .child(div().min_w(0).truncate().text_color(t.muted).child(w.name)))))
+      .child(this.confirmButtons(t, actions));
   }
 
   // A machine that does not answer would leave half a task: then the question says so instead.
@@ -3704,6 +3826,7 @@ export default class AgentTasks extends View {
         act: () => this.request({ action: "move", project: x.id }),
       })));
     }
+    if (this.review) return this.renderWorkerReview(t);
     const confirming = Boolean(this.asking);
     // A task whose lead is gone counts only its workers.
     const n = this.leadGone != null ? this.asking.filter((a) => a !== this.leadGone).length : this.asking?.length ?? 0;

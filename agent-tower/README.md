@@ -107,8 +107,14 @@ The Eye on Codex, leads on Opus, workers on Sonnet:
 
 ## What it reaches for
 
-- **This computer:** `hc machine ls`, `label`, `kill`, `rm`, `ls --all` and `send` (to the
-  shown area's Eye, only what you type; never `--force`); `mkdir`, `ls`, `date`, `rm` on
+- **This computer:** `hc machine ls`, `label`, `kill`, `rm`, `ls`, `get` and `send` (to the
+  shown area's Eye, only what you type, never `--force`). Worker cleanup checks receipt IDs
+  with local `sha256sum` or `shasum` when needed. It passes only a terminal ID and creation time
+  to the checksum tool. When reviewing workers, Tower runs its bundled `worker-owner.py`
+  via Python 3.9+ on their machine. It reads the existing private hc socket, checks the
+  terminal roster and returns fingerprints without terminal text. After you confirm,
+  it rechecks the fingerprint and requests each end on that same connection.
+  Tower uses `mkdir`, `ls`, `date`, `rm` on
   `~/.config/agent-tower/inbox` and `outbox`, which `tower-new`, `tower-project` and `tower-eye`
   write; Herdr's `knownAgents()` for the picker's icons; `open` or `xdg-open`
   for a pull request link. It reads
@@ -163,6 +169,16 @@ The Eye on Codex, leads on Opus, workers on Sonnet:
 - A row is a task, on every machine it runs on. Click it to select it (Details follows);
   click its lead or a worker under it to open that terminal. Right-click for Details, Pin to
   the top, Rename, New lead, Restart lead, End.
+- **End finished workers…** on one task shows up to 12 names and exact addresses per page.
+  Keep running is selected first. End applies only to the displayed page. It rechecks after
+  five seconds and before each end. The lead must be idle or done with no open question.
+  It skips workers on a different machine from the lead, open tabs, kept workers, parents,
+  nested workers, unknown launches and unconfirmed reports. It leaves the lead running
+  and keeps normal hc history.
+  Every linked machine must return a live row so Tower can check for children. An empty
+  machine can block cleanup too. Stop cancels the remaining workers. Avoid sending new
+  work during cleanup. Stop cannot withdraw an end already sent. hc cannot check a
+  turn and end it atomically, and unsent drafts may be invisible.
 - Right-click the Idle, Earlier or Done header to end every task in it, after one question that
   counts them, their agents and plain shells. Working and Needs you have no such menu.
 - A task's shell (`task.role=shell`) without a tab of its own (started with `hc run`, or parked: no
@@ -267,6 +283,11 @@ An Eye names each task it starts: `tower-new --title "<Name>" [--yours] <recipe 
 (`tower-project new`) and moves a task only on your word. An Eye gives a task whose lead ended a fresh one with
 `tower-new --task <id> <recipe id> "<words>"` (`--as worker` adds a worker instead), never a new
 task.
+
+If `tower-new`, `tower-project` or `tower-eye` times out after queueing, the action can still
+finish. Check Tower and look for the reported request ID in `outbox/<requestId>.json` under
+`AGENT_TOWER_DIR` (default `~/.config/agent-tower`). Uncollected replies expire after ten
+minutes. A missing reply leaves the outcome unknown. Verify the result before retrying.
 
 An Eye keeps to its area by its rules and one check, not by a wall:
 - **Checked:** `tower-new` sends the Eye's area with the request, and Agent Tower refuses a recipe
