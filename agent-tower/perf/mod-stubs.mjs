@@ -33,6 +33,8 @@ const spy = () => {
         fx().calls++;
         if (k === "id") id = a[0];
         if (k === "on_mouse_down" && a[0] === "right") fx().rights[id] = a[1];
+        if (k === "on_click" && fx().clicks) fx().clicks[id] = a[0];
+        if (k === "on_key_down" && fx().keys) fx().keys[id] = a[0];
         if (k === "child" && typeof a[0] === "string") fx().texts?.push(a[0]);
         if (k === "when") return a[0] ? a[1](self) : self;
         return self;
@@ -62,7 +64,7 @@ export const terminals = () => copy(fx().fixture?.terms ?? []);
 export const agents = () => copy(fx().fixture?.agents ?? []);
 export const spaces = () => copy(fx().fixture?.spaces ?? []);
 export const machines = () => copy(fx().fixture?.machines ?? []);
-export const panes = () => [];
+export const panes = () => fx().fixture?.panes ? copy(fx().fixture.panes) : [];
 export const focused = () => fx().focused ?? null;
 export const theme = () => THEME;
 export const props = () => fx().props;
@@ -125,6 +127,8 @@ export const hc = (args) => {
   return Promise.resolve({ code: 0, stdout: "" });
 };
 export const exec = (cmd, args = [], opts = {}) => {
+  if (cmd === "python3" && args[0] === "-IB" && fx().workerOwner) return fx().workerOwner(args, opts);
+  if (cmd === "sh" && args[2] === "worker-id" && fx().workerId) return fx().workerId(args[3]);
   // read.py runs as sh -c 'python3 -c "$1" "$2"' tower <script> <request>.
   if (cmd === "sh" && args[2] === "tower") {
     const req = JSON.parse(args[4] ?? "{}");

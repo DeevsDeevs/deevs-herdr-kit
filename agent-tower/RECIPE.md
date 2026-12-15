@@ -279,7 +279,8 @@ One column on `chrome`, 13px text, in the vocabulary of Herdr's shipped `agents`
   right and its title as the tooltip, groups separated by a short `border` line, then the
   spaces as tiles and the machines as `server` icons.
 - **Empty area**: "No tasks" in 12px `dim`.
-- **The item menu** (right-click on an item), Herdr's menu: a `popover` popup 250px wide,
+- **The item menu** (right-click on an item), Herdr's menu: a `popover` popup 250px wide
+  (336px for one task to fit worker addresses),
   5px padding, 12.8px; 31px items with a 14px `muted` icon: "Details" (`panel-right`, one
   item only), "Peek" (`monitor`, one item with a lead), "Pin to the top" / "Unpin" (`pin` /
   `pin-off`, one item whose lead has not ended), "Rename" (`square-pen`, not in the rail,
@@ -290,7 +291,7 @@ One column on `chrome`, 13px text, in the vocabulary of Herdr's shipped `agents`
   pick labels the lead `task.project=<id>`, or empty, and moves no files, whatever machine the
   project's home is on), "Make a
   task" (`plus`, for an agent that is not a task or a space of only shells),
-  "End task…", "End agent…" for an unlabelled agent, "End all 6…" on a merged row (Herdr's
+  "End finished workers…" (one task with a live lead), "End task…", "End agent…" for an unlabelled agent, "End all 6…" on a merged row (Herdr's
   word for a terminal and what it started; "Close" is for spaces and panes),
   "End 8 agents left over…" when it has left-over agents
   (`x`), then a divider and "Space menu" (`layers`). ↑/↓ move, Enter runs, Esc closes.
@@ -304,6 +305,19 @@ One column on `chrome`, 13px text, in the vocabulary of Herdr's shipped `agents`
   left-overs ("End this agent?" with "Keep it" / "End it" for one). Keep running is
   chosen first, ←/→ move. When a machine of those terminals does not answer, the popup says
   "work-vps does not answer; nothing was ended." with only "Close".
+
+- **End finished workers…** reviews one page of up to 12 explicitly labelled, live, done
+  workers. Previous and Next only change the page. Keep running is first. Only the displayed
+  page can be confirmed. A review expires after 90 seconds. No shared or saved end request.
+  Check the live roster, exact worker and lead records and Herdr at review, confirmation
+  and again for each end after a five-second pause. Keep subtrees, user tabs and uncertain
+  deliveries. Stop on a changed identity or turn, an incomplete machine view or a failed
+  end. Only a quiet lead and workers on its own machine qualify. `worker-owner.py`
+  runs there under Python 3.9+ to fingerprint the owner, lead, worker and machine list.
+  Require the same fingerprint, no live children and fresh lead and worker records
+  before `terminal.kill` on the same socket. Skip if this final scan takes a second or
+  more. Never `rm`. hc lacks a conditional kill. An unseen draft or a change after
+  the last check can still be missed. Never retry a missing reply automatically.
 
 Icons are Herdr's own, drawn from `mods/workspace-chrome/*.svg` at run time; program icons
 come from the app's program table.
@@ -998,8 +1012,8 @@ come from the app's program table.
   old `agent-tasks.*` keys, so ages and seen marks carry over the rename.
 - Labels are not protected: only this mod writes `task.title`, `task.by`,
   `task.recipe` and `task.area`; leads write `task.id` and `task.role` on their workers.
-- The mod kills terminals only on "End all"/"End it", only those of the items the menu was
-  opened on and only those the question counted.
+- Each End action is limited to the items the menu was opened on and the terminals the
+  person confirmed. The finished-worker action covers only the page shown.
 - The machine is not a column reserved on every row: at 62px of a 268px sidebar that left
   titles one letter wide. It prints only where it says something, against fixed age and
   mark columns, so its right edge lines up. Below 300px even the empty chip column and

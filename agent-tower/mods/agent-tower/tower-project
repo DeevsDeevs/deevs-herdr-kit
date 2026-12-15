@@ -13,8 +13,8 @@
 # use). ls lists the projects with their tasks. move labels the task's lead task.project=<id> (none:
 # no project), on any machine, and moves no files.
 # Agent Tower (the Herdr mod) does it: the request goes to ~/.config/agent-tower/inbox as tower-new's
-# do; the answer is printed. An Eye (TOWER_AREA set) acts on its own area only. Exits 0 when done, 1
-# when not, 2 on wrong usage.
+# do; the answer is printed. An Eye (TOWER_AREA set) acts on its own area only.
+# Exits 0 on success, 1 on failure or unknown outcome, 2 on wrong usage.
 set -u
 usage='usage: tower-project new <id> --label <Label> [--area <id>] [--home <m>] [--folder <path>] | folder <project id> <machine> <path> | ls [--area <id>] | move <task id> <project id | none>'
 bad() { echo "$usage" >&2; exit 2; }
@@ -84,21 +84,23 @@ by=""
 printf '{ "projects": { "do": "%s"%s }%s, "at": %s000 }\n' "$what" "${fields:+, $fields}" "$by" "$(date +%s)" > "$dir/inbox/.$id.tmp" || exit 1
 mv "$dir/inbox/.$id.tmp" "$dir/inbox/$id.json" || exit 1
 show() {
-  python3 -c 'import json, sys
+  printf '%s\n' "$1" | python3 -c 'import json, sys
 a = json.load(sys.stdin)
-print(a.get("text") or a.get("why") or json.dumps(a))' < "$1" 2>/dev/null || cat "$1"
+print(a.get("text") or a.get("why") or json.dumps(a))' 2>/dev/null || printf '%s\n' "$1"
 }
 i=0
-while [ $i -lt 25 ]; do
-  if [ -f "$dir/outbox/$id.json" ]; then
-    show "$dir/outbox/$id.json"
-    answer=$(tr -d '\n' < "$dir/outbox/$id.json")
-    rm -f "$dir/outbox/$id.json"
+reply="$dir/outbox/$id.json"
+while :; do
+  # Tower drops the request before acting. Cleanup cannot prove cancellation. Check once more after it.
+  if [ $i -eq 25 ]; then rm -f "$dir/inbox/$id.json"; fi
+  if [ ! -L "$reply" ] && [ -f "$reply" ] && answer=$(tr -d '\n' < "$reply") && [ -n "$answer" ]; then
+    show "$answer"
+    rm -f "$reply"
     case "$answer" in *'"ok":true'*|*'"ok": true'*) exit 0 ;; *) exit 1 ;; esac
   fi
+  [ $i -lt 25 ] || break
   sleep 1
   i=$((i + 1))
 done
-rm -f "$dir/inbox/$id.json"
-echo 'No answer in 25 seconds: Agent Tower is not showing in Herdr on this computer (then nothing was done), or it is still at it and may yet finish; tower-project ls shows what is there.' >&2
+printf 'No answer in 25 seconds for request %s. Outcome unknown. Check the project in Tower and outbox/%s.json before retrying.\n' "$id" "$id" >&2
 exit 1
