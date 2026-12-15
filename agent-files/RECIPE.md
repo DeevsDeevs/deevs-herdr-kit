@@ -7,7 +7,7 @@ a space runs on, in both directions, with a line per transfer.
 
 ## What you see
 
-The shipped Files panel, unchanged: a 42px header ("Files", the folder's name on the right),
+The Files panel keeps a 42px header ("Files", the folder's name on the right),
 the lazy tree (chevrons, `folder`/`file` icons, git marks), the read-only preview on click.
 Folders named `.agent-files-*` are left out of the list.
 
@@ -21,12 +21,26 @@ Folders named `.agent-files-*` are left out of the list.
     "Stopped".
 - **Menu** on right-click, a popup of this mod (230px wide, 31px rows on `popover`, 14px icon
   in `muted`, ↑ ↓ Enter Esc), like Herdr's own menu:
-  - a file: Download, Copy path, Send path to <program>;
+  - a file offers Download, Open in Browser (HTML only), Copy path and Send path to <program>.
   - a folder: Download, Paste, Copy path, Send path to <program>;
   - the empty part of the list (the shown folder): Paste, Copy path, Send path to <program>;
   - a transfer: Copy path (where it lands), Clear once it has ended.
   - Send path shows only when a terminal has focus on the same machine as the path;
     <program> is its program's name ("Claude Code", "zsh").
+
+## HTML reports
+
+- `mod.json` registers the file rule for HTML and HTM. `link.js` takes the terminal
+  identity, working directory and machine from Herdr. `html-path.js` uses Herdr's
+  verified local path or resolves the original remote path against that machine.
+  Leave web URLs, source coordinates and non-HTML files alone.
+- The HTML preview header has a globe with the **Open in Browser** tooltip.
+  Both it and the menu queue the clicked path and machine together. Capturing
+  the pair keeps a later tab switch from redirecting the request.
+- `browser.js` checks the machine against `agent-files/browser.json` in the app
+  home. `browser.sh` checks the physical remote folder and streams one file via
+  `hc exec`. Refuse the 8 MiB output boundary because the stream could be cut.
+  Keep a separate private folder per click. See the README for trust and expiry.
 
 ## How it behaves
 
@@ -94,6 +108,10 @@ Percent: bytes of finished files plus the current one over `du`'s size, held at 
 
 ## Done when
 
+- `node --test agent-files/html-path.test.mjs agent-files/browser.test.mjs` passes.
+- In the sandbox, local and allowed remote HTML each reach the opener from a
+  terminal link, the file menu and the preview header. Ordinary clicks keep
+  showing the source. A denied machine and a missing file open nothing.
 - `node agent-files/transfer.test.mjs` passes and `herdr-app check` passes on a copy.
 - A file and a folder download from a remote space to `~/Downloads`; again, as `name 2`.
 - Copied in Finder, then Paste on a folder row: they land in that folder; the list shows them.

@@ -52,6 +52,15 @@ await test("rsync 3 progress (commas, xfr#, to-chk, update starts with \\r)", ()
   assert.equal(T.advance(T.START, "\r  1,024  10%  512.00kB/s  0:00:01").rate, "512 kB/s");
 });
 
+await test("rsync byte suffix survives partial records and completion", () => {
+  const p = feed("size 300\n\r  150,000B  50%  512.00kB/s  0:00:01", 4);
+  assert.equal(p.cur, 150000);
+  assert.equal(p.rate, "512 kB/s");
+  const end = T.advance(p, "\r  300,000B 100%  512.00kB/s  0:00:00 (xfr#1, to-chk=0/1)\n");
+  assert.equal(end.done, 300000);
+  assert.equal(end.cur, 0);
+});
+
 await test("plain reasons", () => {
   assert.equal(T.plainReason("ssh: Could not resolve hostname box: Name or service not known\nrsync: connection unexpectedly closed (0 bytes received so far) [Receiver]\nrsync error: unexplained error (code 255) at io.c(232) [Receiver=3.4.1]\n"),
     "Could not resolve hostname box: Name or service not known");
@@ -188,7 +197,7 @@ await test("read: a 100k-file log costs the panel one small piece", () => {
   mkdirSync(join(root, id));
   writeFileSync(join(root, id, "info.json"), JSON.stringify({ name: "many", started: Date.now() }));
   const lines = ["size 98000", "sending incremental file list"];
-  for (let i = 1; i <= files; i++) lines.push(`node_modules/pkg${i}/index.js`, `\r          1,000 100%  976.56kB/s    0:00:00 (xfr#${i}, to-chk=${files - i}/${files + 1})`);
+  for (let i = 1; i <= files; i++) lines.push(`node_modules/pkg${i}/index.js`, `\r          1,000${i % 2 ? "B" : ""} 100%  976.56kB/s    0:00:00 (xfr#${i}, to-chk=${files - i}/${files + 1})`);
   const log = lines.join("\n") + "\nlast/big.bin\n\r      1,500,000  50%    2.76MB/s    0:00:00";
   writeFileSync(join(root, id, "log"), log);
   let t = performance.now();
