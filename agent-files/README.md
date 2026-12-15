@@ -4,7 +4,7 @@ Herdr's Files panel, plus moving files between your computer and the machine a s
 Right-click a file or folder to download it to `~/Downloads`; drop files from Finder on the
 panel, or copy them in Finder and choose Paste, to upload them into that folder. Each transfer
 gets one line with its progress, then Done or Failed and why. Copy path and Send path work on
-any row.
+any row. For HTML reports, use **Open in Browser** in Files or Cmd-click the path in a terminal.
 
 ![agent-files](preview.png)
 
@@ -42,9 +42,43 @@ Before you install, what it reaches for:
 - Paste on macOS runs `osascript -l JavaScript` to read the files Finder put on the clipboard.
 - Send path puts the path on the clipboard and runs Herdr's `terminal.paste`.
 
-Needs `rsync` here and on the machine, an ssh login there that asks for nothing (keys or an
+Full downloads and uploads need `rsync` here and on the machine, an ssh login there that asks for nothing (keys or an
 agent), and the machine added to hc with ssh (`hc machine add <host>`, not `--via`). macOS and
 Linux.
+
+## Read an HTML report
+
+On Herdr 0.1.21, Cmd-click a path like `./docs/report.html` in a terminal
+(Ctrl-click on Linux). Use a path with a slash. In Files, right-click an HTML
+file and choose **Open in Browser**, or click the globe beside its source preview.
+Regular clicks in Files still show source. Links to a line or column keep
+their usual behavior.
+
+Herdr adds the terminal handler when it first sees the mod in a personal layout.
+To enable it explicitly, include `"agent-files"` in the layout's top-level
+`link_handlers` array. Remove just this entry to keep the Files controls alone.
+
+Only open reports you trust. A browser can run scripts and make requests.
+Local files open in place. On macOS, the mod asks Launch Services for the HTTPS
+browser and passes the file to `open -b`. On Linux it uses `xdg-open`.
+
+Remote opening is off by default. To allow reports from a specific hc machine
+and folder, create `agent-files/browser.json` under the Herdr app home. For
+example, to allow a machine called `box` under its projects folder, use
+
+```json
+{"remotes":{"box":["~/projects"]}}
+```
+
+Use the exact hc machine name and physical directories, either absolute or
+starting with `~/`. On an explicit click, [browser.sh](mods/agent-files/browser.sh)
+uses `hc exec` to read just that file on its original machine. It opens a
+private snapshot under `agent-files/pages/` in the app home. The next remote
+open clears old snapshots once they are over a day old. Reopen to see changes.
+
+Remote reports must be **self-contained and under 8 MiB**. Put CSS, images and
+scripts in the HTML itself. Empty files and symbolic links to files are refused.
+A failed remote open never tries the same path on this computer.
 
 ## Use
 

@@ -1,12 +1,13 @@
 // A lazy file browser for the focused pane's folder, with bounded read-only previews, that also
 // moves files between this computer and the machine a space runs on.
 // From Herdr's shipped `files` mod (Apache-2.0, LICENSE-Herdr.txt); changed: the menu, drops,
-// paste, downloads and uploads (transfer.js, transfer.sh), and staging folders left out.
+// paste, transfers (transfer.js, transfer.sh), hidden staging folders and HTML opening (browser.js).
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState } from "gpui-base";
 import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, window,
   hc, home, appHome, writeTextFile, terminals, run, props, openOverlay, closeOverlay, setShared } from "herdr";
 import * as T from "./transfer.js";
+import { openHTML } from "./browser.js";
 
 function location() {
   const space = spaces().find(s => s.active), f = focused();
@@ -55,6 +56,10 @@ const SCRIPT = () => `${appHome()}/mods/agent-files/transfer.sh`;
 const DOWNLOADS = () => `${home()}/Downloads`;
 // What a menu asked for, carried out by a panel: a popup's own tasks may not outlive it.
 const queue = [];
+function enqueue(job) {
+  queue.push(job);
+  setShared("agent-files.queue", Date.now());
+}
 let draining = 0, reading = 0, readAt = 0;
 // Per transfer: the log read so far and its progress; the last list read.
 const progress = new Map();
@@ -90,8 +95,13 @@ async function pastedPaths(text) {
 }
 
 async function perform(job) {
+  if (job.action === "browser") {
+    await openHTML(job.path, job.on);
+    return;
+  }
   if (job.action === "download") return startTransfer({ kind: "download", from: job.on, src: job.path, to: null, dest: DOWNLOADS() });
   if (job.action === "clear") return exec("rm", ["-rf", `${ROOT()}/${job.id}`]).then(() => { transfers = transfers.filter((x) => x.id !== job.id); progress.delete(job.id); });
+  if (job.action !== "paste" && job.action !== "upload") return;
   const paths = job.action === "paste" ? await pastedPaths(job.text) : job.paths;
   for (const src of paths) await startTransfer({ kind: "upload", from: null, src, to: job.on, dest: job.path });
 }
@@ -124,11 +134,15 @@ function sendTarget(on) {
   return term?.program?.name ?? "terminal";
 }
 
+const OPEN_IN_BROWSER = "Open in Browser";
+const isHTML = path => typeof path === "string" && path.startsWith("/") && /\.html?$/i.test(path) && window()?.platform !== "windows";
+
 function menuItems(m) {
   if (m.transfer) return [...(m.path ? [["Copy path", "copy", "copy"]] : []), ...(m.finished ? [["Clear", "clear", "x"]] : [])];
   const to = sendTarget(m.on);
   return [
     ...(m.root ? [] : [["Download", "download", "download"]]),
+    ...(!m.root && !m.dir && isHTML(m.path) ? [[OPEN_IN_BROWSER, "browser", "browser"]] : []),
     ...(m.dir ? [["Paste", "paste", "clipboard"]] : []),
     ["Copy path", "copy", "copy"],
     ...(to ? [[`Send path to ${to}`, "send", "terminal"]] : []),
@@ -156,8 +170,7 @@ class Menu {
       cx.write_to_clipboard(`${T.quotePath(m.path)} `);
       return run("terminal.paste");
     }
-    queue.push({ action: item[1], on: m.on, path: m.path, id: m.transfer, text: item[1] === "paste" ? cx.read_from_clipboard() : undefined });
-    setShared("agent-files.queue", Date.now());
+    enqueue({ action: item[1], on: m.on, path: m.path, id: m.transfer, text: item[1] === "paste" ? cx.read_from_clipboard() : undefined });
   }
 
   render() {
@@ -337,12 +350,13 @@ export default class Files extends View {
 
   rows(prefix, depth, out, t) {
     if (out.length >= TOTAL || depth > 40) return out;
+    const { root, on } = this;
     for (const entry of this.entries.get(prefix) ?? []) {
       if (out.length >= TOTAL) break;
       const path = prefix ? `${prefix}/${entry.name}` : entry.name, open = this.folders.has(path), mark = this.marks[`${this.root}/${path}`];
       out.push(h_flex().id(`file-${path}`).h(28).flex_none().pl(8 + depth * 18).pr(8).gap(7).items_center().rounded(7).cursor_pointer().hover(s => s.bg(t.hover))
         .on_click((_e, cx) => entry.dir ? this.toggle(path, cx) : this.show(path, cx))
-        .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); openMenu({ on: this.on, path: join(this.root, path), dir: entry.dir }); })
+        .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); openMenu({ on, path: join(root, path), dir: entry.dir }); })
         .when(entry.dir, el => el.on_drop((e, cx) => { cx.stop_propagation(); this.upload(e.paths, join(this.root, path), cx); }))
         .child(entry.dir ? svg(`mods/agent-files/chevron-${open ? "down" : "right"}.svg`).size(12).flex_none().text_color(t.dim) : div().w(12).flex_none())
         .child(svg(`mods/agent-files/${entry.dir ? "folder" : "file"}.svg`).size(14).flex_none().text_color(t.muted))
@@ -358,11 +372,17 @@ export default class Files extends View {
     if (key() !== this.context?.key) this.refresh(cx);
     if (queue.length) this.drain(cx);
     const t = theme();
+    const { root, file, on } = this;
+    const previewPath = root && file ? join(root, file) : null;
     return v_flex().id("files").size_full().min_h(0).rounded(10).overflow_hidden().bg(t.background).border_1().border_color(t.border).text_color(t.foreground).text_size(13)
       .child(h_flex().h(42).flex_none().px(14).gap(8).items_center().border_b(1).border_color(t.border)
         .when(Boolean(this.file), el => el.child(div().id("files-back").w(20).cursor_pointer().text_color(t.muted).on_click((_e, cx) => { this.show(null); cx.notify(); }).child("←")))
         .child(div().font_semibold().child("Files"))
-        .child(div().flex_1().min_w(0).truncate().text_right().text_size(12).text_color(t.dim).child(this.file ?? this.root?.split(/[\\/]/).pop() ?? "")))
+        .child(div().flex_1().min_w(0).truncate().text_right().text_size(12).text_color(t.dim).child(file ?? root?.split(/[\\/]/).pop() ?? ""))
+        .when(isHTML(previewPath), el => el.child(h_flex().id("files-browser").size(26).mr(-6).flex_none().items_center().justify_center()
+          .rounded(6).cursor_pointer().text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground)).tooltip(OPEN_IN_BROWSER)
+          .on_click(() => enqueue({ action: "browser", path: previewPath, on }))
+          .child(svg("mods/agent-files/browser.svg").size(15)))))
       .when(!this.file, el => el.child(v_flex().id("files-tree").flex_1().min_h(0).overflow_y_scrollbar().p(6)
         .when(Boolean(this.root), el => el
           .on_mouse_down("right", (_e, cx) => openMenu({ on: this.on, path: this.root, dir: true, root: true }))

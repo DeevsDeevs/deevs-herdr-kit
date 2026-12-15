@@ -34,7 +34,7 @@ export function parseRead(stdout) {
 
 // rsync 3:   "      3,000,000 100%    2.76GB/s    0:00:00 (xfr#1, to-chk=0/3)"
 // openrsync: "       3000000 100%    2.76GB/s   00:00:00 (xfer#1, to-check=1/3)" (no rate under 1 KB/s)
-const PROGRESS = /^\s*([\d,]+)\s+(\d+)%(?:\s+([\d.]+)([kKMGT]?B)\/s)?/;
+const PROGRESS = /^\s*([\d,]+)B?\s+(\d+)%(?:\s+([\d.]+)([kKMGT]?B)\/s)?/;
 const FINISHED = /\(xf(?:e)?r#\d+/;
 
 export const START = { carry: "", done: 0, cur: 0, rate: null, size: null };

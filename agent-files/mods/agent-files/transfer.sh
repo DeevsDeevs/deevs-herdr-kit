@@ -100,7 +100,7 @@ so_far() {
   head -c "$2" "$1" | tr '\r' '\n' | awk -v k="$k" '
     NR > k { exit }
     /^size [0-9]+$/ { s = $2 }
-    /^ *[0-9,]+ +[0-9]+%/ && /\(xfe?r#[0-9]+/ { b = $1; gsub(",", "", b); d += b }
+    /^ *[0-9,]+B? +[0-9]+%/ && /\(xfe?r#[0-9]+/ { b = $1; gsub(/[,B]/, "", b); d += b }
     END { printf "agent-files-so-far %.0f %s\n", d, s }'
   head -c "$2" "$1" | tr '\r' '\n' | tail -n +$((k + 1))
 }
