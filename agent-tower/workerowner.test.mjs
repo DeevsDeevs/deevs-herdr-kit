@@ -6,7 +6,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, w
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DEFAULTS, workerFile, workerScript } from "./mods/agent-tower/model.js";
+import { DEFAULTS, guardedWorkerScript, workerFile, workerScript } from "./mods/agent-tower/model.js";
 
 const script = readFileSync(new URL("./mods/agent-tower/worker-owner.py", import.meta.url), "utf8");
 const root = mkdtempSync(join(tmpdir(), "tw-"));
@@ -94,13 +94,14 @@ try {
     const path = "/fixture/agent-tower/bin/" + workerFile(id);
     for (const launch of [["env", "TOWER_WORKER=" + path, path],
       ["env", "TOWER_WORKER=" + path, "CHROME_BIN=/fixture/chrome", path],
-      ["sh", "-c", workerScript(argv), "sh"]]) {
+      ["sh", "-c", workerScript(argv), "sh"], ["sh", "-c", guardedWorkerScript(argv), "sh"]]) {
       const { foreground, ...rest } = worker;
       eligible.push({ ...rest, address: "t" + (50 + eligible.length), parent: null,
         status: { state: "done", app: argv[0] }, argv: [...launch, "secret"] });
     }
   }
   const unsafe = [
+    { argv: ["sh", "-c", guardedWorkerScript(["codex", "--no-daemon"]).replace(" worker ", " fake "), "sh", "secret"] },
     { keep: true }, { rm: true }, { pid: null }, { parent: "t8" }, { turn: 0 }, { created_ms: false },
     { status_ms: null }, { status_ms: 19 }, { draft: true }, { selection: {} }, { reason: "spawn_pending" },
     { first_message: { sent: false } }, { first_message: { sent: true, started: false } },

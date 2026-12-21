@@ -1,6 +1,6 @@
 // One explicit review, owned by its popup. Nothing is posted to the shared request slot.
 // Only a page of identities fits the question. No command acts on a later page.
-import { DEFAULTS, localId, machineOf, workerFile, workerScript } from "./model.js";
+import { DEFAULTS, guardedWorkerScript, localId, machineOf, workerFile, workerScript } from "./model.js";
 
 export const PAGE = 12;
 const ADDRESS = /^(?:[a-z0-9][a-z0-9_.-]{0,31}\/)?t[1-9][0-9bcdfghjkmnpqrstvwxyz]*$/;
@@ -105,7 +105,8 @@ function launched(argv, app) {
     ((i === 2 || (i === 3 && argv[2].startsWith("CHROME_BIN=/"))) && argv.length === i + 2 &&
       argv[1] === "TOWER_WORKER=" + argv[i] && argv[i]?.startsWith("/") &&
       argv[i].endsWith("/agent-tower/bin/" + workerFile(a.id))) ||
-    (i === 0 && argv.length === 5 && argv[0] === "sh" && argv[1] === "-c" && argv[3] === "sh" && argv[2] === workerScript(a.argv))
+    (i === 0 && argv.length === 5 && argv[0] === "sh" && argv[1] === "-c" && argv[3] === "sh" &&
+      (argv[2] === workerScript(a.argv) || argv[2] === guardedWorkerScript(a.argv)))
   ));
 }
 

@@ -35,6 +35,7 @@ const spy = () => {
         if (k === "on_mouse_down" && a[0] === "right") fx().rights[id] = a[1];
         if (k === "on_click" && fx().clicks) fx().clicks[id] = a[0];
         if (k === "on_key_down" && fx().keys) fx().keys[id] = a[0];
+        if (k === "tooltip" && fx().tips) fx().tips[id] = a[0];
         if (k === "child" && typeof a[0] === "string") fx().texts?.push(a[0]);
         if (k === "when") return a[0] ? a[1](self) : self;
         return self;

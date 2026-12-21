@@ -25,9 +25,12 @@ its bar above the centre is hidden and its stage stays empty. The start script f
 `tower-new`, `tower-project` and `tower-eye` (below) ship inside the mod folder. Bind the window in `keys.json`
 ([keys.json](keys.json)): `{ "global": { "ctrl-s t": "mod.open:agent-tower" } }`.
 
-Needed: the `tower` skill at `~/.agents/skills/tower/` on each machine where leads or workers
-run (its `SKILL.md` and its commands, `tower.mjs`); a lead's first message only names it and gives
-the facts of its start. Optional: settings (below).
+Install the entire `tower` skill at `~/.agents/skills/tower/` on every participating
+machine. A lead's first message names it and gives the facts of its start.
+The **Guides** mark on a lead or Eye means its `tower.guides` label has a pending
+version. Hover for the version. The agent runs `node ~/.agents/skills/tower/tower.mjs sync`
+on its next safe turn to receive the new guides. The mark records delivery only.
+It never starts or resumes an agent.
 
 ## Settings
 
@@ -132,6 +135,10 @@ The Eye on Codex, leads on Opus, workers on Sonnet:
 - **The machine a task's lead runs on:** before a start, one small script per worker agent,
   `~/.config/agent-tower/bin/worker-<agent id>` (`exec <the agent's argv> "$@"`), which the lead
   gets as `$TOWER_WORKER`, so an argv with quotes in it reaches workers intact.
+  With private `tower-workers.json` preferences and the current `refresh.mjs`,
+  this script requires an initial Tower worker receipt. An old direct launch
+  stops before starting the model. Use `tower spawn` or `tower review` for the
+  assigned job. This is a compatibility check. It cannot prevent intentional overrides.
 - **The machine an Antigravity agent starts on** (a lead, a new member, a worker through
   `$TOWER_WORKER`, the Eye): `sh` reads the folder's real path there (`pwd -P`), and agy starts
   with `--settings '{"trustedWorkspaces":["<that path>"]}'`, so it does not stop on "Do you trust

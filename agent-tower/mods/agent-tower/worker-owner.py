@@ -88,14 +88,20 @@ def launch(argv, app):
         return True
     if len(argv) != 5 or argv[:2] != ["sh", "-c"] or argv[3] != "sh":
         return False
+    # Inherited remote starts use the script itself. Accept only the exact
+    # generated preamble, then require the same command as for older workers.
+    script = argv[2]
+    lines = script.splitlines(keepends=True)
+    if hashlib.sha256("".join(lines[1:4]).encode()).hexdigest() == "aeaf97937bc36113fc4a62ffcdb00a904e34d78401c0ee68fea2b4bf2d6aa719":
+        script = "".join(lines[:1] + lines[4:])
     if app == "agy":
-        return argv[2] == r'''#!/bin/sh
+        return script == r'''#!/bin/sh
 d=$(pwd -P | sed 's/[\\"]/\\&/g')
 exec agy --settings "{\"trustedWorkspaces\":[\"$d\"]}" -i "$@"
 '''
     commands = {"codex": ["codex --no-daemon"], "pi": ["pi"], "claude": [
         f"claude --model {model} --permission-mode auto" for model in ("opus", "sonnet", "fable")]}
-    return any(argv[2] == f'#!/bin/sh\nexec {cmd} "$@"\n' for cmd in commands.get(app, []))
+    return any(script == f'#!/bin/sh\nexec {cmd} "$@"\n' for cmd in commands.get(app, []))
 
 
 def agent(t, worker):

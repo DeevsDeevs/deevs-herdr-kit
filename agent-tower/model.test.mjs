@@ -774,6 +774,7 @@ assert.deepEqual(model.argvRecipes({ recipes: [{ label: "Old", argv: ["claude"] 
 
 // The workers' command is a script running the argv exactly, whatever its quoting.
 assert.equal(model.workerScript(["codex", "-c", 'model_reasoning_effort="medium"']), `#!/bin/sh\nexec codex -c 'model_reasoning_effort="medium"' "$@"\n`);
+assert.ok(model.guardedWorkerScript(["codex", "-c", 'model_reasoning_effort="medium"']).endsWith(`\nexec codex -c 'model_reasoning_effort="medium"' "$@"\n`));
 assert.equal(model.workerFile("recipe:x/y"), "worker-recipe_x_y");
 // The Eye waits when it set task.ask (and isn't working), like a lead.
 const askingEye = { address: "e", status: "idle", labels: { "task.ask": "English or French?" } };
