@@ -27,10 +27,10 @@ its bar above the centre is hidden and its stage stays empty. The start script f
 
 Install the entire `tower` skill at `~/.agents/skills/tower/` on every participating
 machine. A lead's first message names it and gives the facts of its start.
-The **Guides** mark on a lead or Eye means its `tower.guides` label has a pending
-version. Hover for the version. The agent runs `node ~/.agents/skills/tower/tower.mjs sync`
-on its next safe turn to receive the new guides. The mark records delivery only.
-It never starts or resumes an agent.
+Hover over a task’s status dot or the Eye icon to see whether new instructions
+are waiting. The agent runs `node ~/.agents/skills/tower/tower.mjs sync` on its
+next safe turn. The hint clears when Tower supplies the text. It cannot tell
+how much of the output the agent read. Hovering never wakes an agent.
 
 ## Settings
 

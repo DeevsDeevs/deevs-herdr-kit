@@ -1,8 +1,5 @@
-// node guide-state.test.mjs: a current lead (or the Eye) carrying tower.guides=pending:<12 lowercase
-// hex> shows one "Guides" word on its row. The guard: a label changing on the same lead reaches the
-// row (the model's memo sees labels), a row without the mark costs exactly what it did (the same
-// builder calls), and a label that goes away, or turns into any other value, leaves nothing behind.
-// The mark changes no state, word, group or order.
+// A pending guide update belongs on the existing status icon and Eye tooltips.
+// It must cost no title width, add no control and leave an ordinary draw unchanged.
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 
@@ -91,6 +88,8 @@ const draw = () => {
   return { elements: fx.elements, calls: fx.calls, texts: fx.texts, tips: fx.tips, menus: Object.keys(fx.rights).sort(), clicks: Object.keys(fx.clicks).sort() };
 };
 const TIP = "at-guides-task:kiln";
+const HINT = "The lead has new instructions to load.";
+const EYE_HINT = "The Eye has new instructions to load.";
 const base = draw();
 assert.ok(base.texts.includes("kiln title") && base.texts.includes("Eye"), base.texts.join(" | "));
 assert.ok(!base.texts.includes("Guides"));
@@ -98,18 +97,24 @@ assert.deepEqual(draw(), base, "two ordinary draws are the same");
 // What this made-up list (an Eye and four tasks) took before the mark was built: 526 builder calls, 70 elements.
 assert.deepEqual([base.calls, base.elements], [526, 70], "a list without the label draws as it did before the mark");
 
-// Set on a lead: one word on its row, the id in its tooltip, every other word where it was.
+// A pending update reuses the existing 18 px target. No new elements or text.
 set("t4", { "tower.guides": `pending:${A}` });
 const marked = draw();
-assert.equal(marked.texts.filter((x) => x === "Guides").length, 1);
-assert.equal(marked.tips[TIP], `Guides pending · ${A}`);
-assert.deepEqual(marked.texts.filter((x) => x !== "Guides"), base.texts, "nothing else moves: the same words in the same order");
-assert.deepEqual([marked.menus, marked.clicks], [base.menus, base.clicks], "the mark has no click and no menu of its own");
-assert.equal(marked.elements, base.elements + 1, "one element");
-
-// Changed on the same lead: the row follows.
+assert.equal(marked.tips[TIP], HINT);
+assert.deepEqual(marked.texts, base.texts);
+assert.deepEqual([marked.menus, marked.clicks], [base.menus, base.clicks]);
+assert.equal(marked.elements, base.elements);
+assert.equal(marked.calls, base.calls + 2, "one id and one tooltip");
 set("t4", { "tower.guides": `pending:${B}` });
-assert.equal(draw().tips[TIP], `Guides pending · ${B}`);
+assert.deepEqual(draw(), marked, "a different version keeps the same plain language");
+list.menuFor = "task:kiln";
+list.menuAt = clock;
+assert.equal(draw().tips[TIP], undefined, "stay clear of a row menu");
+list.menuFor = null;
+list.tipsQuiet = true;
+assert.equal(draw().tips[TIP], undefined, "stay quiet during scrolling");
+list.tipsQuiet = false;
+assert.deepEqual(draw(), marked);
 
 // Anything else, and the label gone: an ordinary draw again, call for call.
 for (const v of [`served:${B}`, `current:${B}`, `pending:${B}0`, `pending:${B.toUpperCase()}`, "", null]) {
@@ -121,19 +126,26 @@ for (const v of [`served:${B}`, `current:${B}`, `pending:${B}0`, `pending:${B.to
 set("t4", { "tower.guides": `pending:${A}`, "task.role": "worker", "task.was": "lead", "task.title": null, "task.area": null });
 fx.fixture.terms.push(term("t5", "kiln", "lead", "working"));
 fx.fixture.agents.push({ address: "t5", status: "working" });
-assert.ok(!draw().texts.includes("Guides"), "the former lead's label is not the task's");
+assert.equal(draw().tips[TIP], undefined, "ignore a former lead");
 set("t5", { "tower.guides": `pending:${B}` });
-assert.equal(draw().tips[TIP], `Guides pending · ${B}`);
+assert.equal(draw().tips[TIP], HINT);
 set("t5", { "tower.guides": null });
 
-// The Eye's row: the same word, and gone with the label.
+// An Eye uses its existing icon, including when a task is also pending.
 const plainEye = draw();
-assert.ok(!plainEye.texts.includes("Guides"));
 set("E", { "tower.guides": `pending:${A}` });
 const eyed = draw();
-assert.equal(eyed.tips["at-eye-guides"], `Guides pending · ${A}`);
-assert.deepEqual(eyed.texts.filter((x) => x !== "Guides"), plainEye.texts);
+assert.equal(eyed.tips["at-eye-guides"], EYE_HINT);
+assert.deepEqual(eyed.texts, plainEye.texts);
+assert.equal(eyed.elements, plainEye.elements);
+assert.equal(eyed.calls, plainEye.calls + 2);
+assert.deepEqual([eyed.menus, eyed.clicks], [plainEye.menus, plainEye.clicks]);
+set("t5", { "tower.guides": `pending:${B}` });
+const both = draw();
+assert.equal(both.tips[TIP], HINT);
+assert.equal(both.tips["at-eye-guides"], EYE_HINT);
+assert.deepEqual(both.texts, plainEye.texts);
+set("t5", { "tower.guides": null });
 set("E", { "tower.guides": `served:${A}` });
-assert.deepEqual(draw(), plainEye, "the Eye's ordinary draw again");
-
+assert.deepEqual(draw(), plainEye);
 console.log("guide-state ok");
