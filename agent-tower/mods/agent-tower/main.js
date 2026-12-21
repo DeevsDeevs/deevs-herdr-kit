@@ -972,12 +972,12 @@ export default class AgentTasks extends View {
   }
 
   // The workers' command for a lead on that machine: the path of a small script that runs the
-  // agent's argv (model.workerScript), written there (this computer: the tower folder's bin/;
-  // another: ~/.config/agent-tower/bin/ in its home). If it can't be written, the argv as text.
+  // agent's argv (model.guardedWorkerScript), written atomically there (this computer: the tower
+  // folder's bin/; another: ~/.config/agent-tower/bin/ in its home). If it can't be written, the argv as text.
   async workerCommand(machine, agent) {
-    const script = 'd="${2:-$HOME/.config/agent-tower/bin}"; mkdir -p "$d" && printf "%s" "$3" > "$d/$1" && chmod +x "$d/$1" && printf "%s" "$d/$1"';
+    const script = 'd="${2:-${HOME:+$HOME/.config/agent-tower/bin}}"; [ -n "$d" ] && mkdir -p "$d" || exit 1; t=$(mktemp "$d/.$1.XXXXXX") || exit 1; if printf "%s" "$3" > "$t" && chmod 0700 "$t" && [ ! -d "$d/$1" ] && mv -f "$t" "$d/$1"; then printf "%s" "$d/$1"; else rm -f "$t"; exit 1; fi';
     const dir = machine ? "" : `${towerDir()}/bin`;
-    const r = await exec("sh", ["-c", script, "w", model.workerFile(agent.id), dir, model.workerScript(agent.argv)], { on: machine, timeout: 15000 }).catch(() => null);
+    const r = await exec("sh", ["-c", script, "w", model.workerFile(agent.id), dir, model.guardedWorkerScript(agent.argv)], { on: machine, timeout: 15000 }).catch(() => null);
     return r?.code === 0 && r.stdout.trim() ? r.stdout.trim() : model.shellQuote(agent.argv);
   }
 
@@ -1948,6 +1948,11 @@ export default class AgentTasks extends View {
     const running = model.eyeAgent(eye, view.now, this.changes);
     const waiting = model.eyeWaiting(eye, view.listed) && running === "ok";
     const quiet = running !== "ok";
+    const guides = model.guidesPending(eye);
+    const name = h_flex().h(20).gap(9).items_center()
+      .child(icon)
+      .child(div().flex_1().min_w(0).truncate().text_color(quiet || (status === "idle" && !selected) ? t.muted : t.foreground)
+        .child(running === "none" ? "Eye · no agent running" : "Eye"));
     return v_flex().id("at-eye").px(8).py(5).flex_none().rounded(8).cursor_pointer()
 
       .when(Boolean(said) && !quiet, (el) => el.tooltip(said))
@@ -1962,10 +1967,7 @@ export default class AgentTasks extends View {
         cx.stop_propagation();
         this.go(eye.address);
       })
-      .child(h_flex().h(20).gap(9).items_center()
-        .child(icon)
-        .child(div().flex_1().min_w(0).truncate().text_color(quiet || (status === "idle" && !selected) ? t.muted : t.foreground)
-          .child(running === "none" ? "Eye · no agent running" : "Eye"))
+      .child((guides ? name.child(this.guidesMark(t, "at-eye-guides", guides)) : name)
         .when(running === "starting", (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child("Starting the Eye…")))
         .when(!waiting && !quiet, (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(at ? model.duration(view.now - at) : ""))
           .child(markSlot(t, status === "done" ? "idle" : status)))
@@ -2123,8 +2125,9 @@ export default class AgentTasks extends View {
   // width on every row, so a machine name, on the rows that print one, ends at the same edge.
   // shortcut: the machine is not a column reserved on every row (62px of a 268px sidebar cut titles
   // to one letter in the sandbox); reserve it if names of different lengths must start aligned too.
-  slots(t, view, machine, chip, age, mark) {
+  slots(t, view, machine, chip, age, mark, guides = null) {
     return [
+      guides,
       // A machine name, or (the title needing the room) the server glyph with the names in its tooltip.
       machine?.glyph ? div().id(machine.id).flex_none().text_color(t.dim).when(!machine.quiet, (el) => el.tooltip(machine.tip)).child(chrome("server").size(11))
         : machine ? div().max_w(56).flex_none().text_right().truncate().text_size(10).text_color(t.dim).child(machine) : null,
@@ -2145,6 +2148,12 @@ export default class AgentTasks extends View {
   fitName(view, name, machine) {
     const f = model.fitRow(view.listWidth, view.lineWidth, name, { machine: this.machineLabel(view, machine) });
     return f.compact ? { glyph: f.machine, tip: f.machine, id: `at-mg-${name}` } : f.machine;
+  }
+
+  // Guides waiting on a lead or the Eye (model.guidesPending): one dim word, the id in its tooltip.
+  // No click, no state: built only for a row that has it, so every other row draws as before.
+  guidesMark(t, id, pending) {
+    return div().id(id).flex_none().text_size(10.5).text_color(t.dim).tooltip(`Guides pending · ${pending}`).child("Guides");
   }
 
   // What stands at the left of a task row: its state as Herdr marks it. The space's letter said
@@ -2237,6 +2246,7 @@ export default class AgentTasks extends View {
     // A lead whose agent left (a shell now); a lead whose terminal ended says "lead gone" in its mark.
     const lost = !need && model.noAgent(item, view.now, this.changes);
     const urgent = item.tree.reduce((m, r) => ((RANK[r.status] ?? 0) > (RANK[m] ?? 0) ? r.status : m), null);
+    const guides = model.guidesPending(item.lead);
     const line = h_flex().h(20).gap(9).items_center()
       .child(this.leadIcon(t, item, mark))
       .child(renaming
@@ -2253,7 +2263,7 @@ export default class AgentTasks extends View {
           .when(Boolean(note), (el) => el.child(div().min_w(0).max_w(90).flex_shrink(20).truncate().text_color(t.dim).child(`· ${note}`))))
       .when(!renaming, (el) => el.children(this.slots(t, view, machineLabel ? { glyph: machineLabel, tip: item.machines.map((x) => x ?? here()).join(", "), id: `at-mg-${item.key}`, quiet: !this.tipFor(item.key) } : null,
         members ? this.fold(t, item.key, open, members, urgent, false) : null,
-        this.ageOf(t, item, view, mark === "stale"), undefined)));
+        this.ageOf(t, item, view, mark === "stale"), undefined, guides ? this.guidesMark(t, `at-guides-${item.key}`, guides) : null)));
     // No tooltip: it covered the next row's wait line; the row names the machines, Details the rest.
     const row = v_flex().id(`at-item-${item.key}`).px(8).py(compact ? 2 : 5).flex_none().rounded(8).cursor_pointer()
       .when(selected, (el) => el.bg(t.selected))

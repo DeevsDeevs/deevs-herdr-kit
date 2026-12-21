@@ -7,7 +7,7 @@ const stubs = new URL("./perf/mod-stubs.mjs", import.meta.url).href;
 registerHooks({ resolve: (s, c, next) => ["gpui-kit", "gpui-base", "herdr"].includes(s) ? { url: stubs, shortCircuit: true } : next(s, c) });
 Object.defineProperty(globalThis, "localStorage", { value: { getItem: () => null, setItem: () => {} }, configurable: true });
 const { default: List } = await import("./mods/agent-tower/main.js");
-const { workerScript } = await import("./mods/agent-tower/model.js");
+const { guardedWorkerScript, workerScript } = await import("./mods/agent-tower/model.js");
 const label = "End finished workers…";
 const digest = (s) => createHash("sha256").update(s).digest("hex");
 const start = Date.now();
@@ -228,8 +228,8 @@ for (const stage of ["request", "confirm", "last"]) {
 
 // An app status event changes the report and turn but can leave status_ms at its launch value.
 // The worker and lead run on the same remote core, so the sender knows its lead as just t1.
-{
-  const argv = ["sh", "-c", workerScript(["codex", "--no-daemon"]), "sh", "Check the change"];
+for (const script of [workerScript, guardedWorkerScript]) {
+  const argv = ["sh", "-c", script(["codex", "--no-daemon"]), "sh", "Check the change"];
   const s = scene([worker(2, { address: "box/t2", parent: "box/t1", status_ms: null, argv })]);
   s.terms[0].address = "box/t1";
   s.fx.fixture.machines.push({ name: "box", layout: "ready" });
@@ -307,6 +307,7 @@ for (const state of ["working", "blocked", "error", "idle"]) {
     { argv: ["env", "TOWER_WORKER=/other", "CHROME_BIN=/fixture/chrome", script, "Check"] },
     { argv: ["env", "TOWER_WORKER=" + script, "OTHER=/fixture/chrome", script, "Check"] },
     { argv: ["sh", "-c", workerScript(["editor"]), "sh", "Check"] },
+    { argv: ["sh", "-c", guardedWorkerScript(["codex", "--no-daemon"]).replace(" worker ", " fake "), "sh", "Check"] },
     { argv: ["sh", "-c", "#!/bin/sh\necho hello\nexec codex \"$@\"\n", "sh", "Check"] },
     { foreground: { pid: 519, name: "editor", argv: ["editor"] } },
     { foreground: { pid: 520, name: "editor", argv: ["codex"] } },

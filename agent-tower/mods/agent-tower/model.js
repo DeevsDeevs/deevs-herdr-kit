@@ -139,6 +139,14 @@ export const workerAgent = (config, recipe) =>
 export const workerScript = (argv) => needsTrust(argv)
   ? `#!/bin/sh\nd=$(pwd -P | sed 's/[\\\\"]/\\\\&/g')\nexec ${shellQuote(argv.slice(0, 1))} --settings "{\\"trustedWorkspaces\\":[\\"$d\\"]}" ${shellQuote(argv.slice(1))} "$@"\n`
   : `#!/bin/sh\nexec ${shellQuote(argv)} "$@"\n`;
+// Written worker wrapper: runs the local refresh guard before exec when home worker preferences
+// and the installed skill guard both exist, keeping workerScript unchanged for inline recognition.
+export const guardedWorkerScript = (argv) => {
+  const guard = 'if [ -n "$HOME" ] && [ -f "$HOME/.config/agent-system/tower-workers.json" ] && [ -f "$HOME/.agents/skills/tower/refresh.mjs" ]; then\n'
+    + '  node "$HOME/.agents/skills/tower/refresh.mjs" worker </dev/null || { s=$?; printf \'%s\\n\' \'Worker launch blocked: use node ~/.agents/skills/tower/tower.mjs spawn instead of $TOWER_WORKER.\' >&2; exit "$s"; }\n'
+    + 'fi\n';
+  return workerScript(argv).replace(/^#!\/bin\/sh\n/, `#!/bin/sh\n${guard}`);
+};
 export const workerFile = (agentId) => `worker-${String(agentId).replace(/[^\w.-]/g, "_")}`;
 
 // A command line a shell reads back as these words.
@@ -998,6 +1006,15 @@ export function reachability(prev, listed, layouts, now) {
 // ── The Eye: one per area, a live terminal labelled tower.eye=1 and tower.area=<area id>. ──
 
 export const isEye = (t) => t?.labels?.["tower.eye"] === "1";
+// Guides waiting on a task's lead or an Eye: the id in its tower.guides=pending:<12 lowercase hex>
+// label, else null. Any other value (served, current, malformed), a replaced lead (task.was) and an
+// ended terminal say nothing. Read from the terminal at each draw: nothing is kept.
+const GUIDES_PENDING = /^pending:([0-9a-f]{12})$/;
+export function guidesPending(t) {
+  const value = t?.labels?.["tower.guides"];
+  if (!value || !isLive(t) || t.labels["task.was"] || !(t.labels["task.role"] === "lead" || isEye(t))) return null;
+  return GUIDES_PENDING.exec(value)?.[1] ?? null;
+}
 
 // An area's Eye: the newest live one labelled with the area. Null for an area without one. (An Eye
 // from before Eyes were per area, without tower.area, is no area's: end it by hand.)
